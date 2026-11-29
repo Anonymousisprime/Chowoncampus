@@ -1537,8 +1537,10 @@ app.post("/api/multi-orders/quote", requireRole("student"), (req, res) => {
       const takeawayFee = 200;
       const roomDeliveryFee = deliveryType === "room" ? 100 : 0;
       const subtotal = group.foodSubtotal + takeawayFee;
-      const paymentFee = Math.round(group.foodSubtotal * STUDENT_PAYMENT_FEE_RATE);
-      const total = subtotal + quote.deliveryFee + roomDeliveryFee + paymentFee;
+      // The 1% student fee is charged once on the overall food subtotal,
+      // not rounded separately for every restaurant suborder.
+      const paymentFee = 0;
+      const total = subtotal + quote.deliveryFee + roomDeliveryFee;
       return {
         restaurantId: group.restaurant.id,
         restaurantName: group.restaurant.name,
@@ -1559,9 +1561,11 @@ app.post("/api/multi-orders/quote", requireRole("student"), (req, res) => {
       packagingFee: sum.packagingFee + order.packagingFee,
       deliveryFee: sum.deliveryFee + order.deliveryFee,
       roomDeliveryFee: sum.roomDeliveryFee + order.roomDeliveryFee,
-      paymentFee: sum.paymentFee + order.paymentFee,
+      paymentFee: 0,
       total: sum.total + order.total
     }), { foodSubtotal: 0, packagingFee: 0, deliveryFee: 0, roomDeliveryFee: 0, paymentFee: 0, total: 0 });
+    totals.paymentFee = Math.round(totals.foodSubtotal * STUDENT_PAYMENT_FEE_RATE);
+    totals.total += totals.paymentFee;
     res.setHeader("Cache-Control", "no-store, private");
     return res.json({
       restaurantCount: suborders.length,

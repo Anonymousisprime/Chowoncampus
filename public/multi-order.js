@@ -54,8 +54,7 @@
       '<div class="multi-summary"><span>Packaging</span><strong>'+money(g.packagingFee)+'</strong></div>'+
       '<div class="multi-summary"><span>Separate delivery fee</span><strong>'+money(g.deliveryFee)+'</strong></div>'+
       (g.roomDeliveryFee?'<div class="multi-summary"><span>Room delivery</span><strong>'+money(g.roomDeliveryFee)+'</strong></div>':'')+
-      '<div class="multi-summary"><span>Student service fee</span><strong>'+money(g.paymentFee)+'</strong></div>'+
-      '<div class="multi-summary"><strong>Suborder total</strong><strong>'+money(g.total)+'</strong></div>'+
+      '<div class="multi-summary"><strong>Suborder total before overall service fee</strong><strong>'+money(g.total)+'</strong></div>'+
       '<p class="multi-muted" style="font-size:12px">Independent restaurant suborder. Delivery-agent dispatch starts after restaurant acceptance and ready-for-pickup.</p></article>').join("")+
       '<div class="multi-summary"><span>Number of restaurants / deliveries</span><strong>'+quote.restaurantCount+'</strong></div>'+
       '<div class="multi-summary"><span>Food subtotal</span><strong>'+money(quote.totals.foodSubtotal)+'</strong></div>'+

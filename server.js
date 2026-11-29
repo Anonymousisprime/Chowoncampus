@@ -1488,6 +1488,94 @@ app.get("/api/menu", (req, res) => {
   }) });
 });
 
+// Multi-restaurant quote. This validates every item against the live merchant menu
+// and calculates each restaurant's separate suborder total on the server.
+// It deliberately does not create orders or initiate payment; checkout is held
+// until the multi-suborder payment flow is approved.
+app.post("/api/multi-orders/quote", requireRole("student"), (req, res) => {
+  try {
+    if (globalOperationsAreOffline()) return res.status(503).json({ code: "PLATFORM_GLOBALLY_OFFLINE", error: "ChowOnCampus is temporarily offline. New orders are paused." });
+    const deliveryType = req.body.deliveryType === "room" ? "room" : "gate";
+    const studentGender = String(req.body.studentGender || "").toLowerCase();
+    if (deliveryType === "room" && !["male", "female"].includes(studentGender)) {
+      return res.status(400).json({ error: "Select your gender for same-gender room-delivery agent matching." });
+    }
+    const { latitude, longitude } = req.body;
+    const areaCheck = getDeliveryAreaCheck(latitude, longitude);
+    if (!areaCheck.ok) return res.status(400).json({ error: areaCheck.error });
+    if (!Array.isArray(req.body.items) || req.body.items.length < 1 || req.body.items.length > 30) {
+      return res.status(400).json({ error: "Select between 1 and 30 food items." });
+    }
+
+    const groups = new Map();
+    const seenLines = new Set();
+    for (const submitted of req.body.items) {
+      const restaurantId = String(submitted.restaurantId || "").trim();
+      const itemId = String(submitted.itemId || "").trim();
+      const qty = Number(submitted.qty);
+      if (!restaurantId || !itemId || !Number.isInteger(qty) || qty < 1 || qty > 20) {
+        return res.status(400).json({ error: "One of your selected items is invalid. Please review your cart." });
+      }
+      const lineKey = restaurantId + ":" + itemId;
+      if (seenLines.has(lineKey)) return res.status(400).json({ error: "The same menu item was submitted more than once for one restaurant. Please refresh your selection." });
+      seenLines.add(lineKey);
+
+      const restaurant = restaurants.find(item => String(item.id) === restaurantId);
+      if (!restaurant || !vendorIsApproved(restaurantId)) return res.status(403).json({ error: "One selected restaurant is not approved to accept orders." });
+      if (!restaurantAcceptsOrders(restaurant)) return res.status(409).json({ error: restaurant.name + " is offline or has paused incoming orders. Choose another restaurant." });
+      const menuItem = (restaurant.items || []).find(item => String(item.id) === itemId);
+      if (!menuItem || menuItem.available === false) return res.status(409).json({ error: "A selected item is no longer available. Refresh the catalogue and try again." });
+
+      if (!groups.has(restaurantId)) groups.set(restaurantId, { restaurant, items: [], foodSubtotal: 0 });
+      const group = groups.get(restaurantId);
+      group.foodSubtotal += Number(menuItem.price) * qty;
+      group.items.push({ id: menuItem.id, name: menuItem.name, price: Number(menuItem.price), qty });
+    }
+
+    const suborders = [...groups.values()].map(group => {
+      const quote = calculateDeliveryQuote(group.restaurant, Number(latitude), Number(longitude));
+      const takeawayFee = 200;
+      const roomDeliveryFee = deliveryType === "room" ? 100 : 0;
+      const subtotal = group.foodSubtotal + takeawayFee;
+      const paymentFee = Math.round(group.foodSubtotal * STUDENT_PAYMENT_FEE_RATE);
+      const total = subtotal + quote.deliveryFee + roomDeliveryFee + paymentFee;
+      return {
+        restaurantId: group.restaurant.id,
+        restaurantName: group.restaurant.name,
+        restaurantLocation: group.restaurant.location || "",
+        items: group.items,
+        foodSubtotal: group.foodSubtotal,
+        packagingFee: takeawayFee,
+        deliveryFee: quote.deliveryFee,
+        roomDeliveryFee,
+        paymentFee,
+        total,
+        deliveryDistanceKm: quote.distanceKm,
+        estimatedRoadDistanceKm: quote.estimatedRoadDistanceKm
+      };
+    });
+    const totals = suborders.reduce((sum, order) => ({
+      foodSubtotal: sum.foodSubtotal + order.foodSubtotal,
+      packagingFee: sum.packagingFee + order.packagingFee,
+      deliveryFee: sum.deliveryFee + order.deliveryFee,
+      roomDeliveryFee: sum.roomDeliveryFee + order.roomDeliveryFee,
+      paymentFee: sum.paymentFee + order.paymentFee,
+      total: sum.total + order.total
+    }), { foodSubtotal: 0, packagingFee: 0, deliveryFee: 0, roomDeliveryFee: 0, paymentFee: 0, total: 0 });
+    res.setHeader("Cache-Control", "no-store, private");
+    return res.json({
+      restaurantCount: suborders.length,
+      suborders,
+      totals,
+      deliveryType,
+      message: "Each restaurant will receive only its own suborder. A separate delivery agent can be assigned after each restaurant marks its suborder ready for pickup."
+    });
+  } catch (error) {
+    console.error("Multi-restaurant quote failed:", error);
+    return res.status(500).json({ error: "Could not calculate your multi-restaurant order. Please try again." });
+  }
+});
+
 // Public quote endpoint: server-calculated fee based on restaurant and customer GPS/map pins.
 app.post("/api/delivery/quote", (req, res) => {
   const restaurant = restaurants.find(item => item.id === req.body.restaurantId);

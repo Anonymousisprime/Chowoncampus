@@ -2,7 +2,7 @@
   const $ = selector => document.querySelector(selector);
   const money = value => new Intl.NumberFormat("en-NG",{style:"currency",currency:"NGN",maximumFractionDigits:0}).format(value || 0);
   const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-  const state = { restaurants:[], products:[], selected:new Map(), assignments:new Map(), account:null, step:1 };
+  const state = { restaurants:[], products:[], selected:new Map(), assignments:new Map(), account:null, quote:null, step:1 };
   async function api(url, options={}) {
     const response = await fetch(url,{credentials:"same-origin",...options,headers:{...(options.body?{"Content-Type":"application/json"}:{}),...(options.headers||{})}});
     const data = await response.json().catch(()=>({}));
@@ -37,54 +37,65 @@
   function renderRestaurantChoices() {
     const chosen=state.products.filter(p=>(state.selected.get(p.key)||0)>0);
     $("#restaurantChoices").innerHTML=chosen.map(p=>{
-      const offers=availableRestaurantsFor(p);
-      const current=state.assignments.get(p.key)||"";
+      const offers=availableRestaurantsFor(p),current=state.assignments.get(p.key)||"";
       return '<div class="multi-row"><div><h3>'+escapeHtml(p.name)+' × '+state.selected.get(p.key)+'</h3><p>'+escapeHtml(p.category)+' · choose which restaurant should prepare this item</p></div><select data-assign="'+escapeHtml(p.key)+'" aria-label="Restaurant for '+escapeHtml(p.name)+'"><option value="">Select a restaurant</option>'+offers.map(o=>'<option value="'+escapeHtml(o.restaurant.id)+'" '+(current===o.restaurant.id?'selected':'')+'>'+escapeHtml(o.restaurant.name)+' — '+money(o.item.price)+' each</option>').join("")+'</select></div>';
     }).join("");
   }
-  function groupAssignedItems() {
-    const groups=new Map();
-    state.products.filter(p=>(state.selected.get(p.key)||0)>0).forEach(p=>{
+  function selectedLines() {
+    return state.products.filter(p=>(state.selected.get(p.key)||0)>0).map(p=>{
       const restaurantId=state.assignments.get(p.key);
       const offer=p.offers.find(o=>o.restaurant.id===restaurantId && o.restaurant.online && !o.restaurant.ordersPaused && o.item.available!==false);
-      if(!offer) return;
-      if(!groups.has(restaurantId)) groups.set(restaurantId,{restaurant:offer.restaurant,items:[],subtotal:0});
-      const group=groups.get(restaurantId),qty=state.selected.get(p.key);
-      group.items.push({name:p.name,qty,price:Number(offer.item.price)||0});
-      group.subtotal+=(Number(offer.item.price)||0)*qty;
-    });
-    return [...groups.values()];
+      return offer ? {restaurantId:offer.restaurant.id,itemId:offer.item.id,qty:state.selected.get(p.key)} : null;
+    }).filter(Boolean);
   }
-  function renderReview() {
-    const groups=groupAssignedItems(),room=$("#deliveryType").value==="room";
-    const allAssigned=state.products.filter(p=>(state.selected.get(p.key)||0)>0).every(p=>state.assignments.has(p.key));
-    if(!allAssigned || !$("#hostel").value.trim()) { $("#orderReview").innerHTML='<div class="multi-empty">Complete restaurant choices and enter your hostel to see the full estimate.</div>'; return; }
-    let itemSubtotal=groups.reduce((s,g)=>s+g.subtotal,0);
-    const packaging=groups.length*200,delivery=groups.length*300,roomFee=room?groups.length*100:0,service=Math.round(itemSubtotal*.01),total=itemSubtotal+packaging+delivery+roomFee+service;
-    $("#orderReview").innerHTML=groups.map(g=>'<article class="multi-vendor"><h3>'+escapeHtml(g.restaurant.name)+'</h3><ul>'+g.items.map(i=>'<li>'+i.qty+' × '+escapeHtml(i.name)+' — '+money(i.price*i.qty)+'</li>').join("")+'</ul><p style="margin:9px 0 0;font-weight:800">Items subtotal: '+money(g.subtotal)+'</p><p class="multi-muted" style="font-size:12px">Separate restaurant suborder · delivery agent assigned after acceptance</p></article>').join("")+
-      '<div class="multi-summary"><span>Food subtotal</span><strong>'+money(itemSubtotal)+'</strong></div>'+
-      '<div class="multi-summary"><span>Packaging ('+groups.length+' restaurant'+(groups.length===1?'':'s')+')</span><strong>'+money(packaging)+'</strong></div>'+
-      '<div class="multi-summary"><span>Delivery ('+groups.length+' separate deliveries)</span><strong>'+money(delivery)+'</strong></div>'+
-      (room?'<div class="multi-summary"><span>Room delivery ('+groups.length+' suborders)</span><strong>'+money(roomFee)+'</strong></div>':'')+
-      '<div class="multi-summary"><span>Student service fee (1%)</span><strong>'+money(service)+'</strong></div>'+
-      '<div class="multi-summary" style="font-size:18px"><strong>Estimated total</strong><strong>'+money(total)+'</strong></div>'+
-      '<p class="multi-muted" style="font-size:12px">Estimate uses the current flat campus fee rules. Final server-side pricing and any restaurant-specific charges will be confirmed before checkout is enabled.</p>';
+  function renderQuote(quote) {
+    $("#orderReview").innerHTML=quote.suborders.map(g=>'<article class="multi-vendor"><h3>'+escapeHtml(g.restaurantName)+'</h3><ul>'+g.items.map(i=>'<li>'+i.qty+' × '+escapeHtml(i.name)+' — '+money(i.price*i.qty)+'</li>').join("")+'</ul>'+
+      '<div class="multi-summary"><span>Food subtotal</span><strong>'+money(g.foodSubtotal)+'</strong></div>'+
+      '<div class="multi-summary"><span>Packaging</span><strong>'+money(g.packagingFee)+'</strong></div>'+
+      '<div class="multi-summary"><span>Separate delivery fee</span><strong>'+money(g.deliveryFee)+'</strong></div>'+
+      (g.roomDeliveryFee?'<div class="multi-summary"><span>Room delivery</span><strong>'+money(g.roomDeliveryFee)+'</strong></div>':'')+
+      '<div class="multi-summary"><span>Student service fee</span><strong>'+money(g.paymentFee)+'</strong></div>'+
+      '<div class="multi-summary"><strong>Suborder total</strong><strong>'+money(g.total)+'</strong></div>'+
+      '<p class="multi-muted" style="font-size:12px">Independent restaurant suborder. Delivery-agent dispatch starts after restaurant acceptance and ready-for-pickup.</p></article>').join("")+
+      '<div class="multi-summary"><span>Number of restaurants / deliveries</span><strong>'+quote.restaurantCount+'</strong></div>'+
+      '<div class="multi-summary"><span>Food subtotal</span><strong>'+money(quote.totals.foodSubtotal)+'</strong></div>'+
+      '<div class="multi-summary"><span>Packaging total</span><strong>'+money(quote.totals.packagingFee)+'</strong></div>'+
+      '<div class="multi-summary"><span>Delivery total</span><strong>'+money(quote.totals.deliveryFee)+'</strong></div>'+
+      (quote.totals.roomDeliveryFee?'<div class="multi-summary"><span>Room delivery total</span><strong>'+money(quote.totals.roomDeliveryFee)+'</strong></div>':'')+
+      '<div class="multi-summary"><span>Service fee total</span><strong>'+money(quote.totals.paymentFee)+'</strong></div>'+
+      '<div class="multi-summary" style="font-size:19px"><strong>Verified estimated total</strong><strong>'+money(quote.totals.total)+'</strong></div>';
   }
   function setStep(step) {
-    state.step=step;
+    state.step=step; state.quote=null;
     [1,2,3].forEach(n=>$("#step"+n).hidden=n!==step);
     document.querySelectorAll("[data-step-label]").forEach(el=>el.classList.toggle("active",Number(el.dataset.stepLabel)===step));
     window.scrollTo({top:0,behavior:"smooth"});
     if(step===2) renderRestaurantChoices();
-    if(step===3) renderReview();
+    if(step===3) $("#orderReview").innerHTML='<div class="multi-empty">Enter delivery details, share your GPS pin, then calculate the verified price.</div>';
+  }
+  async function calculateQuote() {
+    $("#orderReview").innerHTML='<div class="multi-empty">Checking live menus and calculating each restaurant suborder…</div>';
+    const latitude=$("#latitude").value,longitude=$("#longitude").value;
+    if(!latitude || !longitude) { $("#orderReview").innerHTML='<div class="multi-alert">Use the GPS button to select your campus delivery point before calculating.</div>';return; }
+    if(!$("#hostel").value.trim()) { $("#orderReview").innerHTML='<div class="multi-alert">Enter your hostel or residence first.</div>';return; }
+    if($("#deliveryType").value==="room" && !$("#studentGender").value) { $("#orderReview").innerHTML='<div class="multi-alert">Select your gender for room-delivery agent matching.</div>';return; }
+    try {
+      const quote=await api("/api/multi-orders/quote",{method:"POST",body:JSON.stringify({
+        items:selectedLines(),deliveryType:$("#deliveryType").value,studentGender:$("#studentGender").value,
+        latitude:Number(latitude),longitude:Number(longitude)
+      })});
+      state.quote=quote; renderQuote(quote); $("#saveReview").disabled=false;
+    } catch(error) { state.quote=null; $("#saveReview").disabled=true; $("#orderReview").innerHTML='<div class="multi-alert">'+escapeHtml(error.message)+'</div>'; }
   }
   async function init() {
     try {
       const [menu,me]=await Promise.all([api("/api/menu"),api("/api/me")]);
-      state.restaurants=menu.restaurants||[];
-      state.account=me.account;
-      state.products=buildCatalogue(state.restaurants);
-      renderCatalogue();
+      if(!me.account || me.account.role!=="student") {
+        $("#catalogue").innerHTML='<div class="multi-empty">Please sign in with your student account to use the campus ordering catalogue. <a href="/">Go to login</a>.</div>';
+        return;
+      }
+      state.account=me.account; state.restaurants=menu.restaurants||[];
+      state.products=buildCatalogue(state.restaurants); renderCatalogue();
       if(!state.products.length) $("#catalogue").innerHTML='<div class="multi-empty">No available food items are listed right now.</div>';
     } catch(error) { $("#catalogue").innerHTML='<div class="multi-empty">'+escapeHtml(error.message)+'</div>'; }
   }
@@ -93,7 +104,7 @@
     const button=event.target.closest("[data-change]"); if(!button)return;
     const key=button.dataset.key,qty=state.selected.get(key)||0,next=qty+Number(button.dataset.change);
     if(next<=0) state.selected.delete(key); else state.selected.set(key,Math.min(20,next));
-    renderCatalogue();
+    state.quote=null; renderCatalogue();
   });
   $("#toRestaurants").addEventListener("click",()=>{
     state.products.filter(p=>(state.selected.get(p.key)||0)>0).forEach(p=>{
@@ -107,20 +118,33 @@
   });
   $("#backToItems").addEventListener("click",()=>setStep(1));
   $("#toDelivery").addEventListener("click",()=>{
-    const missing=state.products.filter(p=>(state.selected.get(p.key)||0)>0 && !state.assignments.has(p.key));
-    if(missing.length){alert("Choose a restaurant for every selected item.");return;}
+    if(selectedLines().length!==state.products.filter(p=>(state.selected.get(p.key)||0)>0).length){alert("Choose a restaurant for every selected item.");return;}
     setStep(3);
   });
   $("#deliveryType").addEventListener("change",()=>{
-    const room=$("#deliveryType").value==="room";$("#roomWrap").hidden=!room;renderReview();
+    const room=$("#deliveryType").value==="room";$("#roomWrap").hidden=!room;$("#genderWrap").hidden=!room;
+    state.quote=null;$("#saveReview").disabled=true;
   });
-  ["hostel","block","room","landmark"].forEach(id=>$("#"+id).addEventListener("input",renderReview));
+  $("#useLocation").addEventListener("click",()=>{
+    if(!navigator.geolocation){$("#locationStatus").textContent="GPS is not supported by this browser.";return;}
+    $("#locationStatus").textContent="Requesting your location…";
+    navigator.geolocation.getCurrentPosition(position=>{
+      $("#latitude").value=position.coords.latitude;$("#longitude").value=position.coords.longitude;
+      $("#locationStatus").textContent="GPS pin captured. Accuracy about "+Math.round(position.coords.accuracy)+" m.";
+      state.quote=null;$("#saveReview").disabled=true;
+    },error=>{
+      $("#locationStatus").textContent=error.code===1?"Location permission was denied. Enable it in browser settings.":"Could not get your location. Try again outdoors.";
+    },{enableHighAccuracy:true,timeout:15000,maximumAge:30000});
+  });
+  $("#calculateQuote").addEventListener("click",calculateQuote);
   $("#backToRestaurants").addEventListener("click",()=>setStep(2));
   $("#saveReview").addEventListener("click",()=>{
+    if(!state.quote){$("#saveMessage").textContent="Calculate and verify the price first.";return;}
     if(!$("#hostel").value.trim()){ $("#saveMessage").textContent="Enter your hostel / residence first.";return; }
     if($("#deliveryType").value==="room"&&!$("#room").value.trim()){ $("#saveMessage").textContent="Enter your room number.";return; }
-    const plan={items:state.products.filter(p=>(state.selected.get(p.key)||0)>0).map(p=>({name:p.name,quantity:state.selected.get(p.key),restaurantId:state.assignments.get(p.key)})),delivery:{hostel:$("#hostel").value.trim(),block:$("#block").value.trim(),room:$("#room").value.trim(),landmark:$("#landmark").value.trim(),type:$("#deliveryType").value},createdAt:new Date().toISOString()};
-    try{sessionStorage.setItem("coc_multi_order_plan",JSON.stringify(plan));$("#saveMessage").textContent="Order plan saved in this browser session. No order has been submitted."; }catch{$("#saveMessage").textContent="This browser could not save the plan. You can still review it on this screen.";}
+    const plan={items:selectedLines(),delivery:{hostel:$("#hostel").value.trim(),block:$("#block").value.trim(),room:$("#room").value.trim(),landmark:$("#landmark").value.trim(),type:$("#deliveryType").value,studentGender:$("#studentGender").value,latitude:Number($("#latitude").value),longitude:Number($("#longitude").value)},quote:state.quote,createdAt:new Date().toISOString(),status:"Draft — checkout not enabled"};
+    try{sessionStorage.setItem("coc_multi_order_plan",JSON.stringify(plan));$("#saveMessage").textContent="Verified order plan saved in this browser session. No restaurant order, payment, or delivery dispatch has been created."; }catch{$("#saveMessage").textContent="This browser could not save the plan. You can still review it on this screen.";}
   });
+  $("#saveReview").disabled=true;
   init();
 })();

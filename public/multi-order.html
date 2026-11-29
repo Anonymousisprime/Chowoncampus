@@ -75,12 +75,15 @@ body{background:var(--coc-bg);color:#183729}
     <div class="multi-form">
       <label>Hostel / residence<input id="hostel" maxlength="150" placeholder="e.g. Hall 2" required></label>
       <label>Delivery type<select id="deliveryType"><option value="gate">Gate / pickup point</option><option value="room">Room delivery</option></select></label>
+      <label id="genderWrap" hidden>Student gender (for room-agent matching)<select id="studentGender"><option value="">Select gender</option><option value="male">Male</option><option value="female">Female</option></select></label>
       <label>Block / building<input id="block" maxlength="100" placeholder="Optional"></label>
       <label id="roomWrap" hidden>Room number<input id="room" maxlength="40" placeholder="Enter room number"></label>
       <label class="wide">Nearby landmark / delivery instructions<input id="landmark" maxlength="150" placeholder="Optional"></label>
+      <div class="wide" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="multi-actions" id="useLocation" style="margin:0;background:#edf5ef;color:#176b45;border:1px solid #dce9df;border-radius:10px;padding:11px 13px;font-weight:800;cursor:pointer">Use my current GPS location</button><span id="locationStatus" class="multi-muted" aria-live="polite">A campus GPS pin is required before checkout.</span></div>
+      <input type="hidden" id="latitude"><input type="hidden" id="longitude">
     </div>
-    <div id="orderReview"></div>
-    <div class="multi-alert">This is the new multi-restaurant ordering preview. The catalogue, item selection, restaurant matching and cost breakdown are being built separately from the live checkout. Payment and final order submission are intentionally not connected yet while the payment workflow is reviewed. No order or payment will be created from this screen.</div>
+    <div class="multi-actions" style="justify-content:flex-start"><button type="button" id="calculateQuote">Calculate verified price</button></div><div id="orderReview"></div>
+    <div class="multi-alert">This is the new multi-restaurant ordering preview. The catalogue, item selection, restaurant matching and cost breakdown are being built separately from the live checkout. Payment and final order submission are intentionally not connected yet while the payment workflow is reviewed. No order or payment will be created from this screen. The price breakdown is verified by the server against current restaurant menus and delivery fees.</div>
     <div class="multi-actions"><button class="secondary" id="backToRestaurants">← Back</button><button id="saveReview">Save this order plan</button></div>
     <p id="saveMessage" class="multi-muted" aria-live="polite"></p>
   </section>

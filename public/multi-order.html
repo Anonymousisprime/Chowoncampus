@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#06452e"><title>Order by Item | ChowOnCampus</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+:root{--coc-green:#176b45;--coc-dark:#073b2a;--coc-line:#dce9df;--coc-bg:#f3f7f4}
+body{background:var(--coc-bg);color:#183729}
+.multi-wrap{width:min(1100px,calc(100% - 28px));margin:24px auto 60px}
+.multi-top{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:18px}
+.multi-brand{font-weight:900;color:var(--coc-dark);text-decoration:none;font-size:18px}
+.multi-steps{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0}
+.multi-step{border:1px solid var(--coc-line);border-radius:999px;padding:8px 13px;background:#fff;color:#65766c;font-size:12px;font-weight:800}
+.multi-step.active{background:var(--coc-dark);border-color:var(--coc-dark);color:#fff}
+.multi-panel{background:#fff;border:1px solid var(--coc-line);border-radius:18px;padding:clamp(16px,3vw,26px);box-shadow:0 10px 28px #173e2708}
+.multi-panel h1{margin:0 0 6px;font-size:clamp(25px,4vw,34px);color:var(--coc-dark)}
+.multi-muted{color:#687c70;line-height:1.5}
+.multi-search{width:100%;padding:13px 14px;border:1px solid #cadbce;border-radius:11px;font:inherit;margin:16px 0}
+.multi-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:13px}
+.multi-card{border:1px solid var(--coc-line);border-radius:14px;padding:14px;background:#fff;display:flex;flex-direction:column;gap:8px;min-width:0}
+.multi-card h3{margin:0;color:#173e2b;font-size:16px}
+.multi-card p{margin:0;color:#6b7d71;font-size:12px}
+.multi-card .multi-price{font-weight:900;color:var(--coc-green);font-size:15px}
+.multi-card button,.multi-actions button{border:0;border-radius:10px;padding:11px 13px;background:var(--coc-green);color:#fff;font-weight:800;cursor:pointer}
+.multi-card button:disabled,.multi-actions button:disabled{opacity:.45;cursor:not-allowed}
+.multi-qty{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto}
+.multi-qty button{width:35px;height:35px;padding:0;font-size:18px}
+.multi-qty strong{min-width:22px;text-align:center}
+.multi-row{display:grid;grid-template-columns:1fr minmax(190px,280px);gap:14px;align-items:center;padding:14px 0;border-bottom:1px solid #edf2ee}
+.multi-row:last-child{border-bottom:0}
+.multi-row h3{margin:0 0 4px;font-size:15px}
+.multi-row p{margin:0;color:#6b7d71;font-size:12px}
+.multi-row select,.multi-form input,.multi-form select{width:100%;padding:12px;border:1px solid #cadbce;border-radius:10px;background:#fff;font:inherit}
+.multi-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin-top:16px}
+.multi-form label{display:grid;gap:6px;font-size:13px;font-weight:800;color:#315341}
+.multi-form .wide{grid-column:1/-1}
+.multi-actions{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:20px}
+.multi-actions .secondary{background:#edf5ef;color:var(--coc-green);border:1px solid var(--coc-line)}
+.multi-summary{display:grid;grid-template-columns:1fr auto;gap:9px;padding:14px 0;border-bottom:1px solid #edf2ee}
+.multi-summary strong{color:#173e2b}
+.multi-vendor{border:1px solid var(--coc-line);border-radius:13px;padding:14px;margin:12px 0}
+.multi-vendor h3{margin:0 0 8px;color:var(--coc-dark)}
+.multi-vendor ul{margin:0;padding-left:19px;color:#566b5d}
+.multi-alert{background:#fff8e8;border:1px solid #f0dfb5;border-radius:12px;padding:13px;color:#70551a;font-size:13px;line-height:1.5;margin-top:16px}
+.multi-empty{padding:24px;text-align:center;color:#6b7d71;background:#f7faf8;border:1px dashed #cbdacf;border-radius:13px}
+[hidden]{display:none!important}
+@media(max-width:650px){.multi-wrap{width:calc(100% - 20px);margin:12px auto 40px}.multi-row{grid-template-columns:1fr}.multi-form{grid-template-columns:1fr}.multi-form .wide{grid-column:auto}.multi-top{align-items:flex-start}.multi-actions button{flex:1}}
+</style>
+</head>
+<body>
+<main class="multi-wrap">
+  <div class="multi-top"><a class="multi-brand" href="/student-dashboard.html">← ChowOnCampus</a><a class="multi-muted" href="/student-dashboard.html">My dashboard</a></div>
+  <div class="multi-steps" aria-label="Order steps">
+    <span class="multi-step active" data-step-label="1">1 · Choose items</span>
+    <span class="multi-step" data-step-label="2">2 · Choose restaurants</span>
+    <span class="multi-step" data-step-label="3">3 · Delivery & review</span>
+  </div>
+  <section class="multi-panel" id="step1">
+    <h1>What would you like to eat?</h1>
+    <p class="multi-muted">Choose everything you want first. You can select items from different restaurants in one order.</p>
+    <input class="multi-search" id="catalogSearch" type="search" placeholder="Search meals, e.g. jollof rice or chicken" aria-label="Search food catalogue">
+    <div id="catalogue" class="multi-grid"><div class="multi-empty">Loading the campus catalogue…</div></div>
+    <div class="multi-actions"><span id="selectedCount" class="multi-muted">0 items selected</span><button id="toRestaurants" disabled>Next: choose restaurants →</button></div>
+  </section>
+  <section class="multi-panel" id="step2" hidden>
+    <h1>Choose a restaurant for each item</h1>
+    <p class="multi-muted">Only restaurants currently offering that item are shown. You may choose a different restaurant for every item.</p>
+    <div id="restaurantChoices"></div>
+    <div class="multi-actions"><button class="secondary" id="backToItems">← Back to items</button><button id="toDelivery">Next: delivery details →</button></div>
+  </section>
+  <section class="multi-panel" id="step3" hidden>
+    <h1>Delivery details & order review</h1>
+    <p class="multi-muted">Your order will be divided into restaurant-specific suborders. Each restaurant receives only its own items. A delivery agent is assigned to each suborder after that restaurant accepts it.</p>
+    <div class="multi-form">
+      <label>Hostel / residence<input id="hostel" maxlength="150" placeholder="e.g. Hall 2" required></label>
+      <label>Delivery type<select id="deliveryType"><option value="gate">Gate / pickup point</option><option value="room">Room delivery</option></select></label>
+      <label>Block / building<input id="block" maxlength="100" placeholder="Optional"></label>
+      <label id="roomWrap" hidden>Room number<input id="room" maxlength="40" placeholder="Enter room number"></label>
+      <label class="wide">Nearby landmark / delivery instructions<input id="landmark" maxlength="150" placeholder="Optional"></label>
+    </div>
+    <div id="orderReview"></div>
+    <div class="multi-alert">This is the new multi-restaurant ordering preview. The catalogue, item selection, restaurant matching and cost breakdown are being built separately from the live checkout. Payment and final order submission are intentionally not connected yet while the payment workflow is reviewed. No order or payment will be created from this screen.</div>
+    <div class="multi-actions"><button class="secondary" id="backToRestaurants">← Back</button><button id="saveReview">Save this order plan</button></div>
+    <p id="saveMessage" class="multi-muted" aria-live="polite"></p>
+  </section>
+</main>
+<script src="/multi-order.js" defer></script>
+</body></html>

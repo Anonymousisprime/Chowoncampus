@@ -2041,7 +2041,8 @@ app.get("/api/student/restaurant-bank-accounts", requireRole("student"), (req, r
   const restaurantSettings = readRestaurantPaymentSettings();
   const seen = new Set();
   for (const order of ownOrders) {
-    if(order.assignedAgentId && order.assignmentAcceptedAt){
+    if(order.collectionModel==="assigned_agent"){
+      if(!order.assignedAgentId||!order.assignmentAcceptedAt){accountIssues.push({merchantName:order.restaurantName||"Your merchant",orderId:order.id,reason:"Waiting for your assigned delivery agent to accept. Do not transfer to a restaurant account."});continue;}
       const agent=readAgentRecords().find(a=>String(a.id)===String(order.assignedAgentId));
       if(!agent||agent.payoutAccountStatus!=="approved"||!agent.payoutAccountEncrypted){
         accountIssues.push({merchantName:order.restaurantName||"Your merchant",orderId:order.id,reason:"Your assigned agent does not have an active verified collection account. Do not transfer."});continue;

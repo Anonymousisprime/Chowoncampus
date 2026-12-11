@@ -61,9 +61,10 @@ function normalizeOrderStatus(status) {
 function paymentStatus(order) {
   const status = String(order?.paymentStatus || "");
   if (status.startsWith("Paid —") || status.toLowerCase() === "paid" || order?.paymentVerifiedAt) return "confirmed";
+  if (order?.status === "Cancelled") return "rejected";
+  if (order?.paymentMethod === "foodback" && order?.status === "Awaiting admin approval") return "under_review";
   if (order?.paymentReceiptEncrypted || order?.transactionReference) return "receipt_uploaded";
   if (order?.paymentRequestExpiredAt) return "expired";
-  if (order?.status === "Cancelled") return "rejected";
   return "pending";
 }
 function merchantStatusEventStatus(value) {
@@ -296,7 +297,7 @@ async function backfill(client) {
        location.type === "room" || order.deliveryType === "room" ? "room" : "gate",
        deliveryText, minor(subtotalNaira), minor(serviceFeeNaira), minor(deliveryFeeNaira),
        minor(totalNaira), paymentStatus(order) === "confirmed" ? "paid" :
-       paymentStatus(order) === "receipt_uploaded" ? "awaiting_review" :
+       (paymentStatus(order) === "receipt_uploaded" || paymentStatus(order) === "under_review") ? "awaiting_review" :
        paymentStatus(order) === "rejected" ? "failed" : "unpaid",
        orderId, createdAt, JSON.stringify(order)]
     );

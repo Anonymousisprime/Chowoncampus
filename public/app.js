@@ -958,6 +958,9 @@ function renderPaymentReceiptPreview(order, maxHeight = 420) {
 function renderOrderCard(order) {
   const statuses = availableStatuses(order);
   const canAssign = state.account.role === "admin" && order.status !== "Completed" && !(order.paymentMethod === "foodback" && order.status === "Awaiting admin approval");
+  const canAcceptCollection = state.account.role === "agent" && order.status === "Awaiting payment" && order.assignedAgentId === state.account.agentId && !order.assignmentAcceptedAt;
+  const canSubmitMerchantSettlement = state.account.role === "agent" && order.status === "Awaiting merchant settlement" && order.assignedAgentId === state.account.agentId && order.merchantSettlement?.status === "awaiting_agent_payment";
+  const canConfirmMerchantSettlement = ["restaurant","business"].includes(state.account.role) && order.merchantSettlement?.status === "evidence_submitted";
   const canReviewFoodBack = state.account.role === "admin" && state.account.isSuperAdmin && order.paymentMethod === "foodback" && order.status === "Awaiting admin approval";
   const canShowAvailableAgents = state.account.role === "restaurant" && order.status === "Ready for pickup" && !order.assignedAgentId;
   const paymentIsVerified = String(order.paymentStatus || "").startsWith("Paid —") || order.paymentStatus === "Paid — demo verified";

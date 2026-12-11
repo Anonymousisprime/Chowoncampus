@@ -1,13 +1,20 @@
 # ChowOnCampus database
 
-## Current production storage
+## Production storage status (December 11, 2026)
 
-The live application currently uses two PostgreSQL tables:
+The live application currently reads and writes its legacy PostgreSQL storage:
 
-- `coc_app_store`: JSONB-backed application stores (students, merchants, settings, notifications, etc.).
+- `coc_app_store`: JSONB-backed application stores.
 - `coc_orders`: one row per order.
 
-The application initialises these tables on startup. Production currently contains the 27 default store keys created by the app, but no student records or orders were present during the December 11, 2026 audit.
+The production Neon database had 27 application-store keys and zero order rows at the time of migration. The student, added-restaurant, delivery-agent, other-business, and notification stores were empty. Operational settings and academy content were present and have been retained unchanged.
+
+Before the relational migration, point-in-time copies were created:
+
+- `coc_legacy_backup_20261211_app_store`
+- `coc_legacy_backup_20261211_orders`
+
+The production application-store tables were not dropped, renamed, or rewritten.
 
 ## Relational schema v1
 
@@ -27,16 +34,22 @@ Money is represented in minor units (kobo) as integer values. Receipt files shou
 
 ## Environments
 
-- Production: Neon branch `production` (`br-hidden-breeze-bi5gcgn3`). This remains on the app's current JSONB schema.
-- Development: Neon branch `chowoncampus-development` (`br-gentle-block-bio6ukno`). Migration 001 has been applied here for schema testing.
+- Production: Neon branch `production` (`br-hidden-breeze-bi5gcgn3`). Migration 001 has been applied additively. The original JSONB application storage remains the live app's source of truth.
+- Development: Neon branch `chowoncampus-development` (`br-gentle-block-bio6ukno`). Migration 001 has also been applied here.
 
-The migration has **not** been applied to production and the live app has **not** been switched to the relational tables. Do not apply it to production until the application code has a tested dual-read/dual-write or controlled backfill path, validation checks, and a rollback plan.
+Production verification after applying migration 001: 15 public tables total (including the two legacy tables and two backup snapshots), 0 relational student/merchant/agent/order/payment records, and migration 001 recorded.
 
-## Next migration steps
+## Ultimate Admin
 
-1. Map every current JSONB store to its relational destination.
-2. Build an idempotent backfill that preserves legacy IDs and timestamps.
-3. Verify row counts and key fields before and after backfill.
-4. Update the application to use transactions for checkout, payment confirmation, and merchant sub-order creation.
-5. Run integration tests on the development branch.
-6. Cut over only after backup, reconciliation, and explicit release approval.
+The Ultimate Admin is configured in the Render environment using `SUPERADMIN_USERNAME` and `SUPERADMIN_PASSWORD`. Those secrets remain outside the database and source control. Keep the environment variables as the authoritative login configuration; do not duplicate or expose the password in database rows.
+
+## Remaining application migration
+
+The schema is now present in production, but the application has **not** been switched to use the new relational tables. Do not remove the legacy JSONB tables.
+
+1. Map each live JSONB store to its relational destination, including settings, FoodBack, ads, notifications, KYC metadata, and operational records.
+2. Implement idempotent backfill adapters that preserve legacy IDs, timestamps, password hashes, and audit history.
+3. Add transactional writes for checkout, payment confirmation, merchant sub-orders, and agent assignment.
+4. Keep the current app-store tables as a compatibility layer during rollout.
+5. Run integration tests on the development branch and reconcile row counts and critical fields.
+6. Cut over the app only after backup, reconciliation, rollback testing, and explicit release approval.

@@ -5541,6 +5541,7 @@ app.patch("/api/orders/:id/status", requireLogin, (req, res) => {
       return res.status(404).json({ error: "Order not found." });
     }
     if(order.collectionModel==="assigned_agent"&&["Preparing","Ready for pickup"].includes(newStatus)&&(!order.merchantSettlement||order.merchantSettlement.status!=="confirmed"))return res.status(409).json({error:"The agent must settle the merchant and the merchant must confirm receipt before preparation."});
+    if(order.collectionModel==="assigned_agent"&&["Preparing","Ready for pickup"].includes(newStatus)&&(!order.merchantSettlement||order.merchantSettlement.status!=="confirmed"))return res.status(409).json({error:"The assigned agent must settle the merchant and the merchant must confirm receipt before preparation can begin."});
     if (order.paymentMethod === "foodback" && order.status === "Awaiting admin approval") {
       return res.status(403).json({ error: "FoodBack orders must be approved or rejected by the ultimate admin before fulfilment." });
     }

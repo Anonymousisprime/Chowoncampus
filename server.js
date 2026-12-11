@@ -2026,6 +2026,21 @@ app.get("/api/student/restaurant-bank-accounts", requireRole("student"), (req, r
   const restaurantSettings = readRestaurantPaymentSettings();
   const seen = new Set();
   for (const order of ownOrders) {
+    if(order.assignedAgentId && order.assignmentAcceptedAt){
+      const agent=readAgentRecords().find(a=>String(a.id)===String(order.assignedAgentId));
+      if(!agent||agent.payoutAccountStatus!=="approved"||!agent.payoutAccountEncrypted){
+        accountIssues.push({merchantName:order.restaurantName||"Your merchant",orderId:order.id,reason:"Your assigned agent does not have an active verified collection account. Do not transfer."});continue;
+      }
+      try{
+        const account=JSON.parse(decryptVendorDocument(agent.payoutAccountEncrypted).toString("utf8"));
+        if(!account.bankName||!account.accountName||!/^\d{10}$/.test(String(account.accountNumber||"")))throw new Error("Invalid account details");
+        accounts.push({merchantType:"agent",merchantId:agent.id,merchantName:agent.name+" (assigned delivery agent)",bankName:account.bankName,accountName:account.accountName,accountNumber:account.accountNumber,orderIds:[order.id],orderTotal:Number(order.total)||0});
+        continue;
+      }catch(error){
+        console.error("Assigned agent collection account could not be decrypted:",agent.id,error.message);
+        accountIssues.push({merchantName:order.restaurantName||"Your merchant",orderId:order.id,reason:"The assigned agent's verified bank account could not be loaded. Do not transfer."});continue;
+      }
+    }
     let merchant = null;
     if (order.merchantType === "business" && order.businessId) {
       merchant = readOtherBusinesses().find(item =>

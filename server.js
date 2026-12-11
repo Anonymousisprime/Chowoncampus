@@ -5478,6 +5478,14 @@ app.post("/api/agent/orders/:id/merchant-settlement",requireRole("agent"),(req,r
  recordOperationsEvent({type:"agent_merchant_settlement_evidence",entityType:"order",entityId:o.id,entityName:o.merchantSettlement.merchantName,actorRole:"agent",actorId:req.account.username,details:"Agent submitted encrypted transfer evidence."});
  res.json({ok:true,status:"evidence_submitted",message:"Proof submitted. The merchant must confirm actual bank credit before preparation."});
 });
+app.get("/api/orders/:id/merchant-settlement/evidence",requireLogin,(req,res)=>{
+ const o=readOrders().find(x=>x.id===req.params.id);if(!o||!o.merchantSettlement?.evidenceEncrypted)return res.status(404).json({error:"Settlement evidence not found."});
+ const role=req.account.role;
+ const owns=role==="restaurant"?String(o.restaurantId)===String(req.account.restaurantId):role==="business"?String(o.businessId)===String(req.account.businessId):role==="admin"&&req.account.isSuperAdmin===true;
+ if(!owns)return res.status(403).json({error:"Only the receiving merchant or Ultimate Admin can view this evidence."});
+ try{const bytes=decryptVendorDocument(o.merchantSettlement.evidenceEncrypted);const mime=o.merchantSettlement.evidenceMimeType||"application/octet-stream";res.set("Cache-Control","no-store, private");res.set("Content-Type",mime);res.set("Content-Disposition",'inline; filename="merchant-settlement-proof"');res.send(bytes);}
+ catch{return res.status(500).json({error:"Settlement evidence could not be decrypted."});}
+});
 app.post("/api/orders/:id/merchant-settlement/confirm",requireLogin,(req,res)=>{
  const role=req.account.role;if(!["restaurant","business"].includes(role))return res.status(403).json({error:"Only the receiving merchant can confirm this settlement."});
  const orders=readOrders(),o=orders.find(x=>x.id===req.params.id);if(!o)return res.status(404).json({error:"Order not found."});

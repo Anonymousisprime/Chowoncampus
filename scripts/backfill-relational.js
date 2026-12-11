@@ -31,7 +31,13 @@ function stableMerchantStatus(record, type) {
     if (record?.status === "closed") return "closed";
     return "pending";
   }
-  return record?.deletedRestaurantId ? "closed" : "active";
+  if (record?.deletedRestaurantId) return "closed";
+  const verification = asObject(record?.vendorVerification);
+  const fullyVerified = verification.status === "approved" &&
+    verification.identityStatus === "verified" &&
+    verification.businessStatus === "verified" &&
+    verification.settlementStatus === "verified";
+  return fullyVerified ? "active" : "pending";
 }
 function safeProfile(record) {
   const copy = { ...asObject(record) };
@@ -87,7 +93,7 @@ async function backfill(client) {
   const addedRestaurants = asArray(stores.addedRestaurants);
   const businesses = asArray(stores.otherBusinesses);
   const agents = asArray(stores.deliveryAgents);
-  const menus = asObject(stores.restaurantMenus);
+  const menus = asObject(stores.restaurantMenus);\n  const locations = asObject(stores.restaurantLocations);\n  const operations = asObject(stores.restaurantOperations);\n  const suspensions = asObject(stores.restaurantSuspensions);\n  const verifications = asArray(stores.vendorVerifications);\n  const verificationByRestaurant = new Map(verifications.map(item => [String(item.restaurantId || ""), item]));
   const studentByPhone = new Map();
   const merchantById = new Map();
   const itemByMerchantAndId = new Map();

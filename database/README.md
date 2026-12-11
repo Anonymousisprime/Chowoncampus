@@ -110,3 +110,20 @@ The feature branch also adds `lib/multi-merchant-orders.js`. It groups cart sele
 The service deliberately creates **pending payment records only**. It does not mark payment as confirmed, issue a handover code, or release restaurant/agent fulfilment. The existing application still verifies bank transfers against an individual merchant, and the approved centralized collection/merchant-settlement route for a multi-restaurant parent payment has not yet been finalized. Therefore this helper is not wired into the student checkout or enabled in production. FoodBack is also excluded until its single-parent wallet debit, full-order approval and settlement path is implemented.
 
 Tests in `tests/multi-merchant-orders.test.js` cover cart grouping, server-side price lookup, invalid quantities, unavailable items, fee allocation and parent totals. They are committed but have not yet been executed in a CI environment.
+
+
+## Agent-specific collection and merchant settlement (migration 004)
+
+Migration `004_agent_collection_settlements.sql` adds a verified payout-account record per agent, an account-change audit trail, the assigned-agent/account snapshot on the parent payment, and one settlement ledger row per merchant sub-order. It has been applied to the development Neon branch only; production has not been changed.
+
+`lib/agent-collection-settlements.js` provides transaction-scoped operations to:
+- submit an agent's encrypted bank account details for review;
+- allow only Ultimate Admin to verify and activate an account;
+- bind the accepted order's assigned agent's verified account to checkout (the server decrypts the account number for the checkout response; plaintext is never stored);
+- confirm the parent collection payment as Ultimate Admin;
+- create per-merchant settlement obligations;
+- accept transfer evidence from the assigned agent and require the relevant merchant or Ultimate Admin to confirm it.
+
+Restaurant settlement amounts are the merchant food subtotal plus packaging fee. Delivery fees are not included in restaurant payouts; they belong to the delivery side of the order. Platform service-fee reconciliation and a final release of restaurant preparation/dispatch still need integration with the existing live order workflow.
+
+**Not production-ready:** these functions are not yet wired into the live legacy JSONB checkout, assignment, payment-review, merchant dashboard, or agent dashboard routes. They must be integrated with the existing authentication and encryption helpers and exercised end-to-end before merge/cutover. The live app and production Neon schema remain unchanged.

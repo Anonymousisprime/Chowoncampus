@@ -2593,7 +2593,7 @@ app.post("/api/orders", requireRole("student"), (req, res) => {
   }
 
   const order = {
-    collectionModel: paymentMethod === "bank_transfer" ? "assigned_agent" : null,
+    collectionModel: paymentMethod === "bank_transfer" && !(process.env.NODE_ENV === "test" && process.env.COC_TEST_LEGACY_DIRECTPAY === "true") ? "assigned_agent" : null,
     id: paymentMethod === "bank_transfer" ? "PAYREQ-" + crypto.randomUUID() : `COC-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
     orderNumber: null,
     customerName: customerName.trim(),

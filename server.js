@@ -2733,14 +2733,17 @@ app.post("/api/orders/:id/bank-transfer/submit", requireRole("student"), (req, r
     order.transactionReference = transactionReference;
     const history = Array.isArray(order.paymentVerification?.history) ? order.paymentVerification.history : [];
     order.paymentVerification = { status: "pending", submittedAt: now, submittedBy: req.account.username, history: [...history, { action: "receipt_submitted", at: now, by: req.account.username, role: "student" }] };
-    order.paymentStatus = "Bank transfer — awaiting restaurant verification";
+    order.paymentStatus = order.collectionModel==="assigned_agent" ? "Bank transfer — awaiting Ultimate Admin verification" : "Bank transfer — awaiting restaurant verification";
     order.updatedAt = now;
     saveOrders(orders);
-    recordOperationsEvent({ type: "bank_transfer_receipt_submitted", entityType: "order", entityId: order.id, entityName: order.restaurantName, actorRole: "student", actorId: req.account.username, details: "Student submitted a bank-transfer receipt for merchant verification." });
-    createNotification({ role: "student", username: order.customerPhone }, "Receipt submitted", "Your receipt for " + order.id + " was submitted for merchant verification.", order.id);
-    if (order.merchantType === "business") createNotification({ role: "business", businessId: order.businessId }, "Bank transfer receipt submitted", order.id + ": " + order.customerName + " submitted a receipt. Check your bank account before confirming.", order.id);
-    else createNotification({ role: "restaurant", restaurantId: order.restaurantId }, "Bank transfer receipt submitted", order.id + ": " + order.customerName + " submitted a receipt. Check your bank account before confirming.", order.id);
-    createNotification({ role: "admin" }, "Bank transfer needs review", order.id + " has a receipt awaiting merchant verification.", order.id);
+    recordOperationsEvent({ type: "bank_transfer_receipt_submitted", entityType: "order", entityId: order.id, entityName: order.restaurantName, actorRole: "student", actorId: req.account.username, details: order.collectionModel==="assigned_agent" ? "Student submitted a bank-transfer receipt for Ultimate Admin verification of payment to the assigned agent." : "Student submitted a bank-transfer receipt for merchant verification." });
+    createNotification({ role: "student", username: order.customerPhone }, "Receipt submitted", order.collectionModel==="assigned_agent" ? "Your receipt for " + order.id + " was submitted for Ultimate Admin verification." : "Your receipt for " + order.id + " was submitted for merchant verification.", order.id);
+    if(order.collectionModel==="assigned_agent") createNotification({role:"admin"},"Agent collection payment needs verification",order.id+" has a receipt awaiting Ultimate Admin review.",order.id);
+    else {
+      if (order.merchantType === "business") createNotification({ role: "business", businessId: order.businessId }, "Bank transfer receipt submitted", order.id + ": " + order.customerName + " submitted a receipt. Check your bank account before confirming.", order.id);
+      else createNotification({ role: "restaurant", restaurantId: order.restaurantId }, "Bank transfer receipt submitted", order.id + ": " + order.customerName + " submitted a receipt. Check your bank account before confirming.", order.id);
+      createNotification({ role: "admin" }, "Bank transfer needs review", order.id + " has a receipt awaiting merchant verification.", order.id);
+    }
     res.setHeader("Cache-Control", "no-store, private");
     return res.json({ ok: true, order: studentPublicOrder(order, req.account.username), message: "Receipt submitted. The business must confirm that the money actually arrived in its bank account." });
   } catch (error) {

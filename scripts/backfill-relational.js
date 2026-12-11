@@ -119,7 +119,12 @@ async function backfill(client) {
   const addedRestaurants = asArray(stores.addedRestaurants);
   const businesses = asArray(stores.otherBusinesses);
   const agents = asArray(stores.deliveryAgents);
-  const menus = asObject(stores.restaurantMenus);\n  const locations = asObject(stores.restaurantLocations);\n  const operations = asObject(stores.restaurantOperations);\n  const suspensions = asObject(stores.restaurantSuspensions);\n  const verifications = asArray(stores.vendorVerifications);\n  const verificationByRestaurant = new Map(verifications.map(item => [String(item.restaurantId || ""), item]));
+  const menus = asObject(stores.restaurantMenus);
+  const locations = asObject(stores.restaurantLocations);
+  const operations = asObject(stores.restaurantOperations);
+  const suspensions = asObject(stores.restaurantSuspensions);
+  const verifications = asArray(stores.vendorVerifications);
+  const verificationByRestaurant = new Map(verifications.map(item => [String(item.restaurantId || ""), item]));
   const studentByPhone = new Map();
   const merchantById = new Map();
   const itemByMerchantAndId = new Map();

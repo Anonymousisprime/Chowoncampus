@@ -93,3 +93,20 @@ Do not enable this flag on the live Render service until the development test su
 - Add coverage for merchant/agent authorization isolation and rollback/retry behavior.
 - Compare legacy and relational rows, then test rollback before requesting a production cutover.
 - Keep production on legacy reads/writes until a separately approved release.
+
+
+## Multi-restaurant parent checkout (migration 003)
+
+`migrations/003_multi_merchant_checkout.sql` adds:
+- parent-level idempotency and five-minute payment-request expiry metadata;
+- delivery coordinates and room-delivery metadata on the parent;
+- packaging and delivery fee allocations on each merchant sub-order;
+- payment idempotency/expiry metadata.
+
+Migration 003 is applied to the development Neon branch only. Production has not been altered by this stage.
+
+The feature branch also adds `lib/multi-merchant-orders.js`. It groups cart selections by merchant, reads prices from relational menu rows (never trusts browser prices), calculates one parent total and creates one child order per merchant plus item snapshots, payment-pending row and status events inside the caller's transaction. The caller must wrap it in `BEGIN/COMMIT/ROLLBACK`.
+
+The service deliberately creates **pending payment records only**. It does not mark payment as confirmed, issue a handover code, or release restaurant/agent fulfilment. The existing application still verifies bank transfers against an individual merchant, and the approved centralized collection/merchant-settlement route for a multi-restaurant parent payment has not yet been finalized. Therefore this helper is not wired into the student checkout or enabled in production. FoodBack is also excluded until its single-parent wallet debit, full-order approval and settlement path is implemented.
+
+Tests in `tests/multi-merchant-orders.test.js` cover cart grouping, server-side price lookup, invalid quantities, unavailable items, fee allocation and parent totals. They are committed but have not yet been executed in a CI environment.

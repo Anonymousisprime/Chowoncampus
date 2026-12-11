@@ -8,7 +8,6 @@ const crypto = require("crypto");
 
 const { Pool } = require("pg");
 const webPush = require("web-push");
-const { backfill: backfillRelationalSnapshot } = require("./scripts/backfill-relational");
 const RELATIONAL_SHADOW_SYNC = process.env.COC_RELATIONAL_SHADOW_SYNC === "true";
 const RELATIONAL_SYNC_KEYS = new Set(["orders", "students", "addedRestaurants", "otherBusinesses", "deliveryAgents", "restaurantMenus", "restaurantLocations", "restaurantOperations", "restaurantSuspensions", "vendorVerifications"]);
 const storagePool = process.env.DATABASE_URL
@@ -19,6 +18,7 @@ const storagePool = process.env.DATABASE_URL
  // explicit, tested cutover. A shadow-sync failure must never block legacy writes.
 async function syncRelationalShadow() {
   if (!RELATIONAL_SHADOW_SYNC || !storagePool) return;
+  const { backfill: backfillRelationalSnapshot } = require("./scripts/backfill-relational");
   const client = await storagePool.connect();
   try {
     await client.query("BEGIN");

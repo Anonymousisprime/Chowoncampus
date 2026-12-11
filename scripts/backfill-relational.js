@@ -447,4 +447,4 @@ async function main() {
 if (require.main === module) {
   main().catch(error => { console.error("Relational backfill failed:", error.message); process.exitCode = 1; });
 }
-module.exports = { backfill, loadLegacySnapshot, normalizeOrderStatus, paymentStatus, minor, stableMerchantStatus };
+module.exports = { backfill, loadLegacySnapshot, normalizeOrderStatus, paymentStatus, minor, stableMerchantStatus, safeProfile, safeOrderData };

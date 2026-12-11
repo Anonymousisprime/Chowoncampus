@@ -113,8 +113,9 @@ test("student pays the accepted assigned agent; agent settles merchant before pr
 
   const adminVerified=await api(adminCookie,"/api/superadmin/orders/"+encodeURIComponent(order.id)+"/bank-transfer/override",{method:"POST",body:JSON.stringify({decision:"received",reason:"Verified collection transfer for integration test."})});
   assert.equal(adminVerified.response.status,200,JSON.stringify(adminVerified.data));
-  assert.equal(adminVerified.data.order.status,"Awaiting merchant settlement");
-  assert.equal(adminVerified.data.order.merchantSettlement.agentId,agentId);
+  const awaitingSettlement=await api(merchantCookie,"/api/orders/"+encodeURIComponent(order.id));
+  assert.equal(awaitingSettlement.data.order.status,"Awaiting merchant settlement");
+  assert.equal(awaitingSettlement.data.order.merchantSettlement.agentId,agentId);
 
   const prematurePreparation=await api(merchantCookie,"/api/orders/"+encodeURIComponent(order.id)+"/status",{method:"PATCH",body:JSON.stringify({status:"Preparing"})});
   assert.equal(prematurePreparation.response.status,409);

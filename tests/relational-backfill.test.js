@@ -35,5 +35,8 @@ test("merchant state maps business approval and suspension without promoting pen
   assert.equal(stableMerchantStatus({ status: "pending" }, "business"), "pending");
   assert.equal(stableMerchantStatus({ status: "rejected" }, "business"), "rejected");
   assert.equal(stableMerchantStatus({ suspended: true, status: "approved" }, "business"), "suspended");
-  assert.equal(stableMerchantStatus({}, "restaurant"), "active");
+  assert.equal(stableMerchantStatus({}, "restaurant"), "pending");
+  assert.equal(stableMerchantStatus({ vendorVerification: {
+    status: "approved", identityStatus: "verified", businessStatus: "verified", settlementStatus: "verified"
+  } }, "restaurant"), "active");
 });

@@ -53,3 +53,43 @@ The schema is now present in production, but the application has **not** been sw
 4. Keep the current app-store tables as a compatibility layer during rollout.
 5. Run integration tests on the development branch and reconcile row counts and critical fields.
 6. Cut over the app only after backup, reconciliation, rollback testing, and explicit release approval.
+
+
+## Relational integration work in progress
+
+Feature branch: `feature/relational-integration-v1`.
+
+### Migration 002 — credentials
+
+`migrations/002_account_credentials.sql` adds a dedicated credential table and a student password-salt column. It preserves the existing scrypt salt/hash pair for migrated student, merchant, and agent accounts. It does not copy the Ultimate Admin credentials: `SUPERADMIN_USERNAME` and `SUPERADMIN_PASSWORD` remain Render environment variables.
+
+Migration 002 is applied to the development Neon branch only. It has not been applied to production.
+
+### Idempotent backfill
+
+Run from a trusted environment with a direct (non-pooler) `DATABASE_URL`:
+
+```bash
+node scripts/backfill-relational.js
+node scripts/backfill-relational.js --apply
+```
+
+The first command is read-only and reports source counts. The second runs the backfill in one transaction. It does not delete, rename, or rewrite legacy JSONB records. Re-running it updates the same relational identities instead of creating duplicate students, merchants, agents, parent orders, sub-orders, items, payments, or delivery assignments. Legacy status-history entries use deterministic keys to avoid duplicate audit events.
+
+Receipt contents are not copied into relational JSON. The backfill records receipt-presence metadata only; receipt files need a private object-storage migration before the relational payment record can hold a storage key.
+
+### Optional application shadow sync
+
+The application branch contains an opt-in `COC_RELATIONAL_SHADOW_SYNC=true` mode. When enabled, the server backfills the relational projection at startup and after relevant legacy-store writes. Legacy JSONB remains the source of truth, and a shadow-sync error is logged without blocking the legacy write. This is a compatibility/shadow phase, not a production cutover.
+
+Do not enable this flag on the live Render service until the development test suite and staging verification pass. The flag is not enabled in production by this change.
+
+### Remaining before cutover
+
+- Complete a local/staging integration run against a development database containing a representative legacy data fixture.
+- Verify multi-restaurant parent checkout and child-order creation; the current live order API is still single-merchant.
+- Move encrypted payment receipts to private object storage and persist only storage keys.
+- Add transactional relational write paths for checkout, payment confirmation, merchant preparation, dispatch, delivery and admin audit.
+- Add coverage for merchant/agent authorization isolation and rollback/retry behavior.
+- Compare legacy and relational rows, then test rollback before requesting a production cutover.
+- Keep production on legacy reads/writes until a separately approved release.

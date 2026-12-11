@@ -2645,6 +2645,7 @@ app.post("/api/orders", requireRole("student"), (req, res) => {
     const orders = readOrders();
     orders.unshift(order);
     saveOrders(orders);
+    if(order.collectionModel==="assigned_agent")assignReadyOrders();
     if (paymentMethod === "foodback") {
       const students = readStudents();
       const walletStudent = students.find(item => item.phone === customerPhone);

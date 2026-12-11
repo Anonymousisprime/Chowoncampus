@@ -10,7 +10,7 @@ const { Pool } = require("pg");
 const webPush = require("web-push");
 const { backfill: backfillRelationalSnapshot } = require("./scripts/backfill-relational");
 const RELATIONAL_SHADOW_SYNC = process.env.COC_RELATIONAL_SHADOW_SYNC === "true";
-const RELATIONAL_SYNC_KEYS = new Set(["orders", "students", "addedRestaurants", "otherBusinesses", "deliveryAgents", "restaurantMenus", "restaurantLocations", "restaurantPaymentSettings", "restaurantOperations", "restaurantSuspensions", "vendorVerifications"]);
+const RELATIONAL_SYNC_KEYS = new Set(["orders", "students", "addedRestaurants", "otherBusinesses", "deliveryAgents", "restaurantMenus", "restaurantLocations", "restaurantOperations", "restaurantSuspensions", "vendorVerifications"]);
 const storagePool = process.env.DATABASE_URL
   ? new Pool({ connectionString: process.env.DATABASE_URL, max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000, statement_timeout: 15000, query_timeout: 15000, lock_timeout: 10000 })
   : null;

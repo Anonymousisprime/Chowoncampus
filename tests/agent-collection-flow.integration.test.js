@@ -134,7 +134,7 @@ test("student pays the accepted assigned agent; agent settles merchant before pr
   assert.equal(confirmed.response.status,200,JSON.stringify(confirmed.data));
   assert.equal(confirmed.data.status,"confirmed");
 
-  const finalOrder=await api(merchantCookie,"/api/orders/"+encodeURIComponent(order.id));
+  const finalOrder=await api(studentCookie,"/api/orders/"+encodeURIComponent(order.id));
   assert.equal(finalOrder.data.order.status,"Preparing");
   assert.ok(finalOrder.data.order.deliveryCode);
 });

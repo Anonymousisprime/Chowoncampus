@@ -8,9 +8,30 @@ const crypto = require("crypto");
 
 const { Pool } = require("pg");
 const webPush = require("web-push");
+const { backfill: backfillRelationalSnapshot } = require("./scripts/backfill-relational");
+const RELATIONAL_SHADOW_SYNC = process.env.COC_RELATIONAL_SHADOW_SYNC === "true";
+const RELATIONAL_SYNC_KEYS = new Set(["orders", "students", "addedRestaurants", "otherBusinesses", "deliveryAgents", "restaurantMenus", "restaurantLocations", "restaurantPaymentSettings", "restaurantOperations", "restaurantSuspensions", "vendorVerifications"]);
 const storagePool = process.env.DATABASE_URL
   ? new Pool({ connectionString: process.env.DATABASE_URL, max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000, statement_timeout: 15000, query_timeout: 15000, lock_timeout: 10000 })
   : null;
+
+ // Optional relational shadow sync. Legacy JSONB remains authoritative until an
+ // explicit, tested cutover. A shadow-sync failure must never block legacy writes.
+async function syncRelationalShadow() {
+  if (!RELATIONAL_SHADOW_SYNC || !storagePool) return;
+  const client = await storagePool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await backfillRelationalSnapshot(client);
+    await client.query("COMMIT");
+    console.log("Relational shadow sync complete:", JSON.stringify(result.counts));
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Relational shadow sync failed; legacy storage remains authoritative:", error.message);
+  } finally {
+    client.release();
+  }
+}
 const storageCache = new Map();
 const persistedOrderSnapshot = new Map();
 let storageWriteQueue = Promise.resolve();
@@ -202,6 +223,7 @@ function saveStoredJson(filePath, data) {
           );
           persistedOrderSnapshot.set(id, order.serialized);
         }
+        if (RELATIONAL_SYNC_KEYS.has(key)) await syncRelationalShadow();
       });
       storageWriteQueue.catch(error => {
         console.error("PostgreSQL order persistence failed:", error.message);
@@ -209,14 +231,15 @@ function saveStoredJson(filePath, data) {
       return;
     }
     const serialized = JSON.stringify(data);
-    storageWriteQueue = storageWriteQueue.catch(() => {}).then(() =>
-      storagePool.query(
+    storageWriteQueue = storageWriteQueue.catch(() => {}).then(async () => {
+      await storagePool.query(
         `INSERT INTO coc_app_store (store_key, data, updated_at)
          VALUES ($1, $2::jsonb, NOW())
          ON CONFLICT (store_key) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
         [key, serialized]
-      )
-    );
+      );
+      if (RELATIONAL_SYNC_KEYS.has(key)) await syncRelationalShadow();
+    });
     storageWriteQueue.catch(error => {
       console.error("PostgreSQL persistence write failed for " + key + ":", error.message);
     });
@@ -230,6 +253,7 @@ function saveStoredJson(filePath, data) {
 
 async function start() {
   await initializePersistentStorage();
+  await syncRelationalShadow();
 
 const app = express();
 const PORT = process.env.PORT || (process.env.RENDER_SERVICE_ID ? 10000 : 3000);

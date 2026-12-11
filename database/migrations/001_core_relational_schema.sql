@@ -1,6 +1,6 @@
 -- ChowOnCampus core relational schema v1
 -- Tested on Neon branch: chowoncampus-development
--- This migration is intentionally not applied to production yet.
+-- This additive foundation has been applied to development and production Neon branches.
 -- Amounts are stored in minor units (kobo) to avoid floating-point money math.
 
 BEGIN;

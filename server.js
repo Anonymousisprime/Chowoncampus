@@ -5678,6 +5678,7 @@ app.patch("/api/orders/:id/status", requireLogin, (req, res) => {
     if (order.status !== newStatus) {
       const changedAt = new Date().toISOString();
       order.status = newStatus;
+    if(newStatus==="Ready for pickup"&&order.assignedAgentId&&!order.pickupVerificationCode){order.pickupVerificationCode=createPickupVerificationCode();order.pickupCodeAttempts=0;order.pickupCodeLocked=false;order.pickupCodeVerifiedAt=null;}
       order.updatedAt = changedAt;
       order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [{ status: previousStatus, at: order.createdAt, by: "system" }];
       order.statusHistory.push({ status: newStatus, at: changedAt, by: req.account.role });

@@ -97,7 +97,7 @@ before(async () => {
   child = spawn(process.execPath, [path.join(dir, "server.js")], {
     cwd: dir, stdio: "ignore",
     env: {
-      ...process.env, DATABASE_URL: "", NODE_PATH: path.join(root, "node_modules"), PORT: String(port),
+      ...process.env, NODE_ENV:"test", COC_TEST_LEGACY_DIRECTPAY:"true", DATABASE_URL: "", NODE_PATH: path.join(root, "node_modules"), PORT: String(port),
       ADMIN_USERNAME: "testadmin", ADMIN_PASSWORD: adminPassword,
       SUPERADMIN_USERNAME: "testsuperadmin", SUPERADMIN_PASSWORD: adminPassword,
       CAMPUSBITES_PASSWORD: merchantPassword, MAMASKITCHEN_PASSWORD: merchantPassword,

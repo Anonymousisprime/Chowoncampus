@@ -94,6 +94,10 @@ test("student pays the accepted assigned agent; agent settles merchant before pr
   assert.equal(order.collectionModel,"assigned_agent");
   assert.equal(order.assignedAgentId,agentId);
   assert.ok(order.assignmentExpiresAt);
+  const beforeAccept=await api(studentCookie,"/api/orders/"+encodeURIComponent(order.id));
+  assert.equal(beforeAccept.data.order.paymentBankAccount,undefined);
+  const lockedAccountChange=await api(agentCookie,"/api/agent/payout-account",{method:"PUT",body:JSON.stringify({bankName:"Changed Bank",accountName:"Collection Agent",accountNumber:"9999999999"})});
+  assert.equal(lockedAccountChange.response.status,409);
 
   const accepted=await api(agentCookie,"/api/agent/assignments/"+encodeURIComponent(order.id)+"/accept",{method:"POST",body:"{}"});
   assert.equal(accepted.response.status,200,JSON.stringify(accepted.data));
@@ -103,6 +107,10 @@ test("student pays the accepted assigned agent; agent settles merchant before pr
   assert.equal(studentView.data.order.paymentBankAccount.bankName,"Agent Bank");
   assert.equal(studentView.data.order.paymentBankAccount.accountNumber,"1234567890");
   assert.equal(studentView.data.order.paymentBankAccount.accountName,"Collection Agent");
+  const adminAccounts=await api(adminCookie,"/api/superadmin/agent-payout-accounts");
+  const adminAgent=adminAccounts.data.accounts.find(a=>a.id===agentId);
+  assert.equal(adminAgent.accountLast4,"7890");
+  assert.equal(Object.hasOwn(adminAgent,"accountNumber"),false);
 
   const receipt=await submitStudentReceipt(order.id,"STUDENT-COLLECTION-REF-1");
   assert.equal(receipt.response.status,200,JSON.stringify(receipt.data));

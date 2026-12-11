@@ -1978,6 +1978,39 @@ app.put("/api/merchant/payment-settings", requireLogin, (req, res) => {
   res.set("Cache-Control", "no-store, private");
   res.json({ ok: true, settings: maskedMerchantPaymentSettings(merchant), message: "Bank details submitted for Ultimate Admin approval. They cannot receive transfers through checkout until approved." });
 });
+
+app.get("/api/agent/payout-account",requireRole("agent"),(req,res)=>{
+ const a=readAgentRecords().find(x=>String(x.id)===String(req.account.agentId));if(!a)return res.status(404).json({error:"Agent not found."});
+ res.set("Cache-Control","no-store, private");res.json({account:{bankName:a.payoutBankName||"",accountName:a.payoutAccountName||"",accountLast4:a.payoutAccountLast4||"",status:a.payoutAccountStatus||"not_submitted",rejectionReason:a.payoutAccountRejectionReason||""}});
+});
+app.put("/api/agent/payout-account",requireRole("agent"),(req,res)=>{
+ const bankName=String(req.body.bankName||"").trim().slice(0,100),accountName=String(req.body.accountName||"").trim().slice(0,120),number=String(req.body.accountNumber||"").replace(/\s/g,"");
+ if(bankName.length<2||accountName.length<2||!/^\d{10}$/.test(number))return res.status(400).json({error:"Enter a bank name, account name and valid 10-digit Nigerian account number."});
+ const records=readAgentRecords(),a=records.find(x=>String(x.id)===String(req.account.agentId));if(!a)return res.status(404).json({error:"Agent not found."});
+ if(readOrders().some(o=>String(o.assignedAgentId)===String(a.id)&&!["Completed","Cancelled"].includes(o.status)))return res.status(409).json({error:"Account changes are locked while you have an active order."});
+ try{a.payoutAccountEncrypted=encryptVendorDocument(Buffer.from(JSON.stringify({bankName,accountName,accountNumber:number}),"utf8"));}catch{return res.status(503).json({error:"Secure bank-account storage is unavailable."});}
+ const now=new Date().toISOString();Object.assign(a,{payoutBankName:bankName,payoutAccountName:accountName,payoutAccountLast4:number.slice(-4),payoutAccountStatus:"pending",payoutAccountSubmittedAt:now,payoutAccountReviewedAt:null,payoutAccountReviewedBy:null,payoutAccountRejectionReason:""});
+ a.payoutAccountHistory=Array.isArray(a.payoutAccountHistory)?a.payoutAccountHistory:[];a.payoutAccountHistory.push({action:"submitted",at:now,by:req.account.username,accountLast4:number.slice(-4)});
+ saveAgentRecords(records);recordOperationsEvent({type:"agent_payout_account_submitted",entityType:"agent",entityId:a.id,entityName:a.name,actorRole:"agent",actorId:req.account.username,details:"Agent submitted designated collection account for Ultimate Admin verification."});
+ createNotification({role:"admin"},"Agent bank account needs verification",a.name+" submitted a designated collection account.",a.id);
+ res.set("Cache-Control","no-store, private");res.json({ok:true,account:{bankName,accountName,accountLast4:number.slice(-4),status:"pending"},message:"Submitted for Ultimate Admin verification. It cannot receive payments until approved."});
+});
+app.get("/api/superadmin/agent-payout-accounts",requireSuperAdmin,(req,res)=>{
+ res.set("Cache-Control","no-store, private");res.json({accounts:readAgentRecords().map(a=>({id:a.id,name:a.name,username:a.username,bankName:a.payoutBankName||"",accountName:a.payoutAccountName||"",accountLast4:a.payoutAccountLast4||"",status:a.payoutAccountStatus||"not_submitted",submittedAt:a.payoutAccountSubmittedAt||null,reviewedAt:a.payoutAccountReviewedAt||null,rejectionReason:a.payoutAccountRejectionReason||""}))});
+});
+app.post("/api/superadmin/agent-payout-accounts/:id/review",requireSuperAdmin,(req,res)=>{
+ const decision=String(req.body.decision||"").toLowerCase(),reason=String(req.body.reason||"").trim().slice(0,300);
+ if(!["approved","rejected"].includes(decision))return res.status(400).json({error:"Choose approve or reject."});
+ if(decision==="rejected"&&reason.length<5)return res.status(400).json({error:"Provide a rejection reason."});
+ const records=readAgentRecords(),a=records.find(x=>String(x.id)===String(req.params.id));if(!a||!a.payoutAccountEncrypted)return res.status(404).json({error:"Agent bank account not found."});
+ if(readOrders().some(o=>String(o.assignedAgentId)===String(a.id)&&!["Completed","Cancelled"].includes(o.status)))return res.status(409).json({error:"Agent has an active order; account review is locked."});
+ const now=new Date().toISOString();Object.assign(a,{payoutAccountStatus:decision,payoutAccountReviewedAt:now,payoutAccountReviewedBy:req.account.username,payoutAccountRejectionReason:decision==="rejected"?reason:""});
+ a.payoutAccountHistory=Array.isArray(a.payoutAccountHistory)?a.payoutAccountHistory:[];a.payoutAccountHistory.push({action:decision,at:now,by:req.account.username,reason});saveAgentRecords(records);
+ recordOperationsEvent({type:"agent_payout_account_"+decision,entityType:"agent",entityId:a.id,entityName:a.name,actorRole:"ultimate_admin",actorId:req.account.username,details:"Agent collection account "+decision});
+ createNotification({role:"agent",agentId:a.id},"Collection account "+decision,decision==="approved"?"Your collection account is approved.":"Your account was rejected: "+reason,a.id);
+ res.json({ok:true,status:decision});
+});
+
 app.get("/api/student/restaurant-bank-accounts", requireRole("student"), (req, res) => {
   // Never disclose every merchant's bank account to every student.
   // A student may only receive payment details for their own active,
@@ -5239,27 +5272,23 @@ app.post("/api/agent/assignments/:id/accept", requireRole("agent"), (req, res) =
     const order = orders.find(item => item.id === req.params.id);
     if (!order) return res.status(404).json({ error: "Order not found." });
     if (globalOperationsAreOffline() && !order.assignmentAcceptedAt) return res.status(423).json({ error: "ChowOnCampus is globally offline. Unaccepted pickup offers are paused; only deliveries already accepted before the shutdown may continue." });
-    if (order.assignedAgentId !== req.account.agentId || order.status !== "Ready for pickup") {
-      return res.status(409).json({ error: "This pickup offer is no longer assigned to you." });
-    }
+    const collectionOffer=order.paymentMethod==="bank_transfer"&&order.status==="Awaiting payment";
+    if(order.assignedAgentId!==req.account.agentId||(!collectionOffer&&order.status!=="Ready for pickup"))return res.status(409).json({error:"This pickup or collection offer is no longer assigned to you."});
     if (!order.assignmentExpiresAt || new Date(order.assignmentExpiresAt).getTime() <= Date.now()) {
       expireUnacceptedOffers();
       return res.status(409).json({ error: "The 75-second window expired. The order may have been offered to another agent." });
     }
     order.assignmentAcceptedAt = new Date().toISOString();
     order.assignmentExpiresAt = null;
-    if (!order.pickupVerificationCode) order.pickupVerificationCode = createPickupVerificationCode();
-    order.pickupCodeAttempts = 0;
-    order.pickupCodeLocked = false;
+    if(!collectionOffer){if(!order.pickupVerificationCode)order.pickupVerificationCode=createPickupVerificationCode();order.pickupCodeAttempts=0;order.pickupCodeLocked=false;}
     order.updatedAt = order.assignmentAcceptedAt;
     order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
-    order.statusHistory.push({ status: "Delivery assignment accepted", at: order.assignmentAcceptedAt, by: "agent" });
+    order.statusHistory.push({ status: collectionOffer ? "Collection agent accepted" : "Delivery assignment accepted", at: order.assignmentAcceptedAt, by: "agent" });
     recordOperationsEvent({ type: "delivery_assignment_accepted", entityType: "order", entityId: order.id, entityName: order.restaurantName || "Order", orderId: order.id, actorRole: "agent", actorId: req.account.username, details: "Assigned agent accepted the pickup offer." });
     saveOrders(orders);
     if (order.merchantType === "business") createNotification({ role: "business", businessId: order.businessId }, "Delivery agent accepted", `The delivery agent accepted pickup for ${order.id} and is heading to collect it.`, order.id);
     else createNotification({ role: "restaurant", restaurantId: order.restaurantId }, "Delivery agent accepted", `The delivery agent accepted pickup for ${order.id} and is heading to collect it.`, order.id);
-    createNotification({ role: "student", username: order.customerPhone }, "Delivery agent accepted",
-      `Your delivery agent accepted order ${order.id} and is heading to the restaurant.`, order.id);
+    createNotification({ role: "student", username: order.customerPhone }, collectionOffer ? "Payment account ready" : "Delivery agent accepted", collectionOffer ? `Your assigned agent accepted order ${order.id}. Their verified bank account is now available.` : `Your delivery agent accepted order ${order.id} and is heading to the restaurant.`, order.id);
     res.json({ ok: true, message: "Pickup accepted. Head to the restaurant." });
   } catch (error) {
     res.status(500).json({ error: "Could not accept this pickup offer." });
@@ -5361,6 +5390,12 @@ app.patch("/api/orders/:id/assign", requireRole("admin"), (req, res) => {
       });
     }
 
+    if(order.paymentMethod==="bank_transfer"){
+      const payout=readAgentRecords().find(a=>String(a.id)===String(agentId));
+      if(!payout||payout.payoutAccountStatus!=="approved"||!payout.payoutAccountEncrypted)return res.status(409).json({error:"This agent has no Ultimate Admin-approved collection account."});
+      if(order.paymentReceiptEncrypted||isVerifiedOrderPayment(order))return res.status(409).json({error:"Agent cannot be changed after payment evidence is submitted."});
+      order.assignmentAcceptedAt=null;order.assignmentExpiresAt=new Date(Date.now()+75*1000).toISOString();
+    }
     order.assignedAgentId = agentId;
     saveOrders(orders);
     const assignedAgent = agents.find(agent => agent.id === agentId);

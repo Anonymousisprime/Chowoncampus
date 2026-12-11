@@ -45,6 +45,9 @@ function safeProfile(record) {
   delete copy.passwordHash;
   delete copy.passwordSalt;
   delete copy.password_hash;
+  delete copy.username;
+  delete copy.items;
+  delete copy.products;
   delete copy.documents;
   delete copy.paymentAccountEncrypted;
   delete copy.paymentAccountHistory;
@@ -208,6 +211,15 @@ async function backfill(client) {
       const itemId = String(item.id);
       const relationalItemId = merchant.id + ":" + itemId;
       itemByMerchantAndId.set(merchant.id + "|" + itemId, relationalItemId);
+      const itemData = { ...item };
+      const rawImage = String(item.imageUrl || item.image_url || "");
+      const hasInlineImage = rawImage.startsWith("data:image/");
+      if (hasInlineImage) {
+        delete itemData.imageUrl;
+        delete itemData.image_url;
+        itemData.legacyImageRemainsInAppStore = true;
+      }
+      const safeImageUrl = /^https:\/\//i.test(rawImage) ? rawImage : null;
       const itemResult = await client.query(
         `INSERT INTO coc_merchant_items
          (id, merchant_id, name, category, description, price_minor, currency, is_available, image_url, item_data)
@@ -217,7 +229,7 @@ async function backfill(client) {
          is_available=EXCLUDED.is_available, image_url=EXCLUDED.image_url, item_data=EXCLUDED.item_data,
          updated_at=NOW()`,
         [relationalItemId, merchant.id, String(item.name), item.category || null, item.description || null,
-         minor(item.price), item.available !== false, item.imageUrl || null, JSON.stringify(item)]
+         minor(item.price), item.available !== false, safeImageUrl, JSON.stringify(itemData)]
       );
       write("coc_merchant_items", itemResult);
     }

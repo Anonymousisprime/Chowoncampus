@@ -124,6 +124,8 @@ test("student pays the accepted assigned agent; agent settles merchant before pr
   const awaitingSettlement=await api(merchantCookie,"/api/orders/"+encodeURIComponent(order.id));
   assert.equal(awaitingSettlement.data.order.status,"Awaiting merchant settlement");
   assert.equal(awaitingSettlement.data.order.merchantSettlement.agentId,agentId);
+  assert.equal(awaitingSettlement.data.order.merchantSettlement.amount,Number(order.subtotal)+Number(order.takeawayFee||0));
+  assert.equal(awaitingSettlement.data.order.merchantSettlement.platformServiceFeeStatus,"awaiting_admin_reconciliation");
 
   const prematurePreparation=await api(merchantCookie,"/api/orders/"+encodeURIComponent(order.id)+"/status",{method:"PATCH",body:JSON.stringify({status:"Preparing"})});
   assert.equal(prematurePreparation.response.status,409);

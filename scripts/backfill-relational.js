@@ -97,6 +97,8 @@ async function backfill(client) {
   for (const student of students) {
     if (!student?.id || !student?.phone) continue;
     studentByPhone.set(String(student.phone), student);
+    const duplicateEmail = student.email ? await client.query("SELECT 1 FROM coc_students WHERE LOWER(email)=LOWER($1) AND id<>$2 LIMIT 1", [String(student.email), String(student.id)]) : { rowCount: 0 };
+    const safeEmail = duplicateEmail.rowCount ? null : (student.email || null);
     const profile = safeProfile(student);
     const result = await client.query(
       `INSERT INTO coc_students
@@ -106,7 +108,7 @@ async function backfill(client) {
        phone=EXCLUDED.phone, account_status=EXCLUDED.account_status,
        password_hash=EXCLUDED.password_hash, premium_expires_at=EXCLUDED.premium_expires_at,
        profile_data=EXCLUDED.profile_data, updated_at=NOW()`,
-      [String(student.id), student.email || null, String(student.name || "Student"),
+      [String(student.id), safeEmail, String(student.name || "Student"),
        String(student.phone), student.banned ? "suspended" : "active",
        student.passwordHash || null, isoOrNull(student.premiumExpiresAt),
        isoOrNull(student.createdAt), JSON.stringify(profile)]
@@ -168,7 +170,8 @@ async function backfill(client) {
     for (const item of items) {
       if (!item?.id || !item?.name) continue;
       const itemId = String(item.id);
-      itemByMerchantAndId.set(merchant.id + "|" + itemId, itemId);
+      const relationalItemId = merchant.id + ":" + itemId;
+      itemByMerchantAndId.set(merchant.id + "|" + itemId, relationalItemId);
       const itemResult = await client.query(
         `INSERT INTO coc_merchant_items
          (id, merchant_id, name, category, description, price_minor, currency, is_available, image_url, item_data)
@@ -177,7 +180,7 @@ async function backfill(client) {
          category=EXCLUDED.category, description=EXCLUDED.description, price_minor=EXCLUDED.price_minor,
          is_available=EXCLUDED.is_available, image_url=EXCLUDED.image_url, item_data=EXCLUDED.item_data,
          updated_at=NOW()`,
-        [itemId, merchant.id, String(item.name), item.category || null, item.description || null,
+        [relationalItemId, merchant.id, String(item.name), item.category || null, item.description || null,
          minor(item.price), item.available !== false, item.imageUrl || null, JSON.stringify(item)]
       );
       write("coc_merchant_items", itemResult);
@@ -197,7 +200,7 @@ async function backfill(client) {
        profile_data=EXCLUDED.profile_data, updated_at=NOW()`,
       [String(agent.id), String(agent.name || "Delivery Agent"), agent.phone || null,
        agent.suspended ? "suspended" : (agent.active === false ? "inactive" : "active"),
-       agent.online === true, agent.canDeliverToRoom === true || agent.agentType === "shuttle",
+       agent.online === true, agent.canDeliverToRoom === true || agent.roomDelivery === true,
        Number.isFinite(Number(agent.latitude)) ? Number(agent.latitude) : null,
        Number.isFinite(Number(agent.longitude)) ? Number(agent.longitude) : null,
        isoOrNull(agent.locationUpdatedAt), isoOrNull(agent.createdAt), JSON.stringify(safeProfile(agent))]
@@ -285,6 +288,9 @@ async function backfill(client) {
 
     const method = order.paymentMethod === "foodback" ? "foodback" : "bank_transfer";
     const pStatus = paymentStatus(order);
+    const candidateReference = order.transactionReference ? String(order.transactionReference) : null;
+    const referenceConflict = candidateReference ? await client.query("SELECT 1 FROM coc_payments WHERE payment_reference=$1 AND id<>$2 LIMIT 1", [candidateReference, "legacy-payment:" + orderId]) : { rowCount: 0 };
+    const uniqueReference = referenceConflict.rowCount ? null : candidateReference;
     const payment = await client.query(
       `INSERT INTO coc_payments (id,parent_order_id,payment_method,payment_status,amount_minor,currency,payment_reference,submitted_at,reviewed_at,reviewed_by,payment_data)
        VALUES ($1,$2,$3,$4,$5,'NGN',$6,$7,$8,$9,$10::jsonb)
@@ -293,9 +299,9 @@ async function backfill(client) {
        submitted_at=EXCLUDED.submitted_at,reviewed_at=EXCLUDED.reviewed_at,
        reviewed_by=EXCLUDED.reviewed_by,payment_data=EXCLUDED.payment_data`,
       ["legacy-payment:" + orderId, orderId, method, pStatus, minor(totalNaira),
-       order.transactionReference || null, isoOrNull(order.paymentReceiptUploadedAt || order.paymentSubmittedAt),
+       uniqueReference, isoOrNull(order.paymentReceiptUploadedAt || order.paymentSubmittedAt),
        isoOrNull(order.paymentVerifiedAt || order.paymentReviewedAt), order.paymentVerifiedBy || null,
-       JSON.stringify({ legacyOrderId: orderId, receiptPresent: Boolean(order.paymentReceiptEncrypted), receiptMimeType: order.paymentReceiptMimeType || null })]
+       JSON.stringify({ legacyOrderId: orderId, receiptPresent: Boolean(order.paymentReceiptEncrypted), receiptMimeType: order.paymentReceiptMimeType || null, legacyTransactionReference: candidateReference })]
     );
     write("coc_payments", payment);
 

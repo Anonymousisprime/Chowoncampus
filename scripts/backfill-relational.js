@@ -45,6 +45,10 @@ function safeProfile(record) {
   delete copy.passwordHash;
   delete copy.passwordSalt;
   delete copy.password_hash;
+  delete copy.documents;
+  delete copy.paymentAccountEncrypted;
+  delete copy.paymentAccountHistory;
+  delete copy.vendorVerification;
   return copy;
 }
 function normalizeOrderStatus(status) {

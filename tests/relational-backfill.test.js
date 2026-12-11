@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  minor, normalizeOrderStatus, paymentStatus, stableMerchantStatus
+  minor, normalizeOrderStatus, paymentStatus, stableMerchantStatus, safeProfile, safeOrderData
 } = require("../scripts/backfill-relational");
 
 test("money conversion stores whole naira as integer kobo", () => {
@@ -39,4 +39,34 @@ test("merchant state maps business approval and suspension without promoting pen
   assert.equal(stableMerchantStatus({ vendorVerification: {
     status: "approved", identityStatus: "verified", businessStatus: "verified", settlementStatus: "verified"
   } }, "restaurant"), "active");
+});
+
+test("relational profile snapshots do not duplicate credentials or private document payloads", () => {
+  const profile = safeProfile({
+    id: "merchant-1", name: "Test Merchant", username: "merchant-login",
+    passwordSalt: "salt", passwordHash: "hash", documents: [{ encrypted: "secret" }],
+    paymentAccountEncrypted: "ciphertext", products: [{ id: "item-1" }]
+  });
+  assert.equal(profile.name, "Test Merchant");
+  assert.equal("username" in profile, false);
+  assert.equal("passwordSalt" in profile, false);
+  assert.equal("passwordHash" in profile, false);
+  assert.equal("documents" in profile, false);
+  assert.equal("paymentAccountEncrypted" in profile, false);
+  assert.equal("products" in profile, false);
+});
+
+test("order snapshots omit encrypted receipts and inline image payloads", () => {
+  const snapshot = safeOrderData({
+    id: "order-1", paymentReceiptEncrypted: "encrypted-receipt",
+    paymentReceiptHistory: [{ encrypted: "old-receipt" }],
+    paymentBankAccountEncrypted: "encrypted-account",
+    items: [{ id: "meal-1", name: "Jollof", imageUrl: "data:image/png;base64,AAAA" }]
+  });
+  assert.equal("paymentReceiptEncrypted" in snapshot, false);
+  assert.equal("paymentReceiptHistory" in snapshot, false);
+  assert.equal("paymentBankAccountEncrypted" in snapshot, false);
+  assert.equal(snapshot.items[0].name, "Jollof");
+  assert.equal("imageUrl" in snapshot.items[0], false);
+  assert.equal(snapshot.items[0].legacyImageRemainsInAppStore, true);
 });

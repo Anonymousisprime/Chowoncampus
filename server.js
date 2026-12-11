@@ -2679,6 +2679,11 @@ app.post("/api/orders/:id/bank-transfer/submit", requireRole("student"), (req, r
   if (order.paymentMethod !== "bank_transfer") return res.status(400).json({ error: "This order does not use bank transfer." });
   if (isVerifiedOrderPayment(order)) return res.status(409).json({ error: "This order is already marked as paid." });
   if (order.status === "Cancelled") return res.status(409).json({ error: "This order has been cancelled." });
+  if(order.collectionModel==="assigned_agent"){
+    const a=readAgentRecords().find(x=>String(x.id)===String(order.assignedAgentId));
+    if(!order.assignmentAcceptedAt||!a||a.payoutAccountStatus!=="approved"||!a.payoutAccountEncrypted)
+      return res.status(409).json({error:"Your assigned agent must accept the order and have an approved collection account before you transfer."});
+  }
   const transactionReference = String(req.body.transactionReference || "").trim().slice(0, 120);
   const mimeType = String(req.body.mimeType || "").toLowerCase();
   const data = String(req.body.receiptDataBase64 || "");
@@ -2735,6 +2740,7 @@ app.post("/api/orders/:id/bank-transfer/verify", requireLogin, (req, res) => {
   const orders = readOrders();
   const order = orders.find(item => item.id === req.params.id);
   if (!order) return res.status(404).json({ error: "Order not found." });
+  if(order.collectionModel==="assigned_agent")return res.status(403).json({error:"Only Ultimate Admin can verify student payments collected by an assigned agent."});
   const ownsOrder = role === "restaurant"
     ? order.merchantType === "restaurant" && String(order.restaurantId) === String(req.account.restaurantId)
     : order.merchantType === "business" && String(order.businessId) === String(req.account.businessId);
@@ -2793,14 +2799,28 @@ app.post("/api/superadmin/orders/:id/bank-transfer/override", requireSuperAdmin,
   const history = Array.isArray(order.paymentVerification?.history) ? order.paymentVerification.history : [];
   order.paymentVerification = { status: decision === "received" ? "verified" : "rejected", decision, reason, overridden: true, verifiedAt: now, verifiedBy: req.account.username, verifiedRole: "ultimate_admin", history: [...history, { action: "admin_override_" + decision, at: now, by: req.account.username, role: "ultimate_admin", reason }] };
   if (decision === "received") {
-    if (!order.orderNumber) order.orderNumber = `COC-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
-    if (!order.deliveryCode) order.deliveryCode = createDeliveryCode();
-    order.paymentStatus = "Paid — bank transfer verified";
-    order.paidAt = now;
-    order.status = "Confirmed";
+    if(order.collectionModel==="assigned_agent"){
+      const a=readAgentRecords().find(x=>String(x.id)===String(order.assignedAgentId));
+      if(!a||!order.assignmentAcceptedAt||a.payoutAccountStatus!=="approved"||!a.payoutAccountEncrypted)
+        return res.status(409).json({error:"The assigned agent must accept this order and have a verified collection account before payment confirmation."});
+      order.paymentStatus="Paid — bank transfer verified by Ultimate Admin; merchant settlement pending";
+      order.paidAt=now;order.status="Awaiting merchant settlement";
+      order.merchantSettlement=order.merchantSettlement||{id:"MSET-"+crypto.randomBytes(6).toString("hex").toUpperCase(),agentId:a.id,merchantType:order.merchantType||"restaurant",merchantId:order.merchantType==="business"?order.businessId:order.restaurantId,merchantName:order.restaurantName||order.businessName||"Merchant",amount:Number(order.subtotal)||0,status:"awaiting_agent_payment",createdAt:now};
+      order.statusHistory=Array.isArray(order.statusHistory)?order.statusHistory:[];
+      order.statusHistory.push({status:"Awaiting merchant settlement",at:now,by:req.account.username+" (Ultimate Admin payment verification)"});
+      createNotification({role:"agent",agentId:a.id},"Merchant settlement required",`Transfer ₦${Number(order.merchantSettlement.amount).toLocaleString("en-NG")} to ${order.merchantSettlement.merchantName} for ${order.id}, then submit your transfer proof.`,order.id);
+      if(order.merchantType==="business")createNotification({role:"business",businessId:order.businessId},"Awaiting agent settlement",`Payment for ${order.id} is verified. The agent must settle your account before preparation.`,order.id);
+      else createNotification({role:"restaurant",restaurantId:order.restaurantId},"Awaiting agent settlement",`Payment for ${order.id} is verified. The agent must settle your account before preparation.`,order.id);
+    }else{
+      if (!order.orderNumber) order.orderNumber = `COC-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+      if (!order.deliveryCode) order.deliveryCode = createDeliveryCode();
+      order.paymentStatus = "Paid — bank transfer verified";
+      order.paidAt = now;
+      order.status = "Confirmed";
+    }
     order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
     order.statusHistory.push({ status: "Confirmed", at: now, by: req.account.username + " (ultimate admin override)" });
-    notifyOrderParties(order, "Payment verified by ChowOnCampus", "Ultimate Admin confirmed payment for " + order.id + ".");
+    if(order.collectionModel!=="assigned_agent")notifyOrderParties(order, "Payment verified by ChowOnCampus", "Ultimate Admin confirmed payment for " + order.id + ".");
   } else {
     order.paymentStatus = "Bank transfer rejected — admin override";
     if (order.status === "Confirmed") {
@@ -5425,6 +5445,49 @@ app.patch("/api/orders/:id/assign", requireRole("admin"), (req, res) => {
   }
 });
 
+
+app.post("/api/agent/orders/:id/merchant-settlement",requireRole("agent"),(req,res)=>{
+ const orders=readOrders(),o=orders.find(x=>x.id===req.params.id);if(!o)return res.status(404).json({error:"Order not found."});
+ if(o.assignedAgentId!==req.account.agentId)return res.status(403).json({error:"This order is not assigned to you."});
+ if(o.collectionModel!=="assigned_agent"||o.status!=="Awaiting merchant settlement"||!isVerifiedOrderPayment(o))return res.status(409).json({error:"This order is not ready for merchant settlement."});
+ if(!o.merchantSettlement||o.merchantSettlement.status!=="awaiting_agent_payment")return res.status(409).json({error:"Settlement is already submitted or processed."});
+ const reference=String(req.body.transferReference||"").trim().slice(0,120),mime=String(req.body.mimeType||"").toLowerCase(),data=String(req.body.receiptDataBase64||"");
+ if(reference.length<4)return res.status(400).json({error:"Enter the bank transfer reference."});
+ if(!["image/jpeg","image/png","image/webp","application/pdf"].includes(mime)||!/^[A-Za-z0-9+/]+=*$/.test(data))return res.status(400).json({error:"Upload a JPG, PNG, WEBP or PDF settlement receipt."});
+ const buf=Buffer.from(data,"base64");if(!buf.length||buf.length>5*1024*1024)return res.status(413).json({error:"Settlement proof must be 5 MB or smaller."});
+ if(orders.some(x=>String(x.merchantSettlement?.transferReference||"").toLowerCase()===reference.toLowerCase()))return res.status(409).json({error:"That settlement reference has already been used."});
+ let encrypted;try{encrypted=encryptVendorDocument(buf);}catch{return res.status(503).json({error:"Secure settlement evidence storage is unavailable."});}
+ const now=new Date().toISOString();Object.assign(o.merchantSettlement,{status:"evidence_submitted",transferReference:reference,evidenceEncrypted:encrypted,evidenceMimeType:mime,submittedAt:now});o.updatedAt=now;saveOrders(orders);
+ if(o.merchantType==="business")createNotification({role:"business",businessId:o.businessId},"Agent submitted settlement proof",`The agent submitted transfer evidence for ${o.id}. Confirm bank credit before preparation.`,o.id);
+ else createNotification({role:"restaurant",restaurantId:o.restaurantId},"Agent submitted settlement proof",`The agent submitted transfer evidence for ${o.id}. Confirm bank credit before preparation.`,o.id);
+ recordOperationsEvent({type:"agent_merchant_settlement_evidence",entityType:"order",entityId:o.id,entityName:o.merchantSettlement.merchantName,actorRole:"agent",actorId:req.account.username,details:"Agent submitted encrypted transfer evidence."});
+ res.json({ok:true,status:"evidence_submitted",message:"Proof submitted. The merchant must confirm actual bank credit before preparation."});
+});
+app.post("/api/orders/:id/merchant-settlement/confirm",requireLogin,(req,res)=>{
+ const role=req.account.role;if(!["restaurant","business"].includes(role))return res.status(403).json({error:"Only the receiving merchant can confirm this settlement."});
+ const orders=readOrders(),o=orders.find(x=>x.id===req.params.id);if(!o)return res.status(404).json({error:"Order not found."});
+ const owns=role==="restaurant"?o.merchantType==="restaurant"&&String(o.restaurantId)===String(req.account.restaurantId):o.merchantType==="business"&&String(o.businessId)===String(req.account.businessId);
+ if(!owns)return res.status(403).json({error:"This settlement belongs to another merchant."});
+ if(!o.merchantSettlement||o.merchantSettlement.status!=="evidence_submitted")return res.status(409).json({error:"No settlement proof is awaiting confirmation."});
+ const decision=String(req.body.decision||"confirmed").toLowerCase(),reason=String(req.body.reason||"").trim().slice(0,300);
+ if(!["confirmed","disputed"].includes(decision))return res.status(400).json({error:"Choose confirmed or disputed."});
+ if(decision==="disputed"&&reason.length<5)return res.status(400).json({error:"Explain why the settlement is disputed."});
+ const now=new Date().toISOString();Object.assign(o.merchantSettlement,{status:decision,confirmedAt:now,confirmedBy:req.account.username,confirmationReason:reason});
+ if(decision==="confirmed"){
+  if(!o.orderNumber)o.orderNumber=`COC-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  if(!o.deliveryCode)o.deliveryCode=createDeliveryCode();
+  o.status="Preparing";o.statusHistory=Array.isArray(o.statusHistory)?o.statusHistory:[];
+  o.statusHistory.push({status:"Preparing",at:now,by:req.account.username+" (merchant settlement confirmed)"});
+  o.paymentStatus="Paid — agent settlement confirmed by merchant";
+  notifyOrderParties(o,"Merchant settlement confirmed — preparation may begin",`The merchant confirmed settlement for ${o.id}. Preparation can now begin.`);
+ }else{
+  o.status="Settlement disputed";createNotification({role:"admin"},"Merchant settlement disputed",`Merchant disputed settlement for ${o.id}: ${reason}`,o.id);
+  createNotification({role:"agent",agentId:o.assignedAgentId},"Settlement disputed",`Merchant disputed settlement for ${o.id}: ${reason}`,o.id);
+ }
+ o.updatedAt=now;saveOrders(orders);recordOperationsEvent({type:"merchant_settlement_"+decision,entityType:"order",entityId:o.id,entityName:o.merchantSettlement.merchantName,actorRole:role,actorId:req.account.username,details:"Merchant "+decision+" agent settlement"+(reason?": "+reason:"")});
+ res.json({ok:true,status:o.merchantSettlement.status,message:decision==="confirmed"?"Settlement confirmed. Preparation may begin.":"Settlement disputed. Fulfilment remains blocked pending review."});
+});
+
 // Role-based order status updates
 app.patch("/api/orders/:id/status", requireLogin, (req, res) => {
   try {
@@ -5450,6 +5513,7 @@ app.patch("/api/orders/:id/status", requireLogin, (req, res) => {
     if (!order) {
       return res.status(404).json({ error: "Order not found." });
     }
+    if(order.collectionModel==="assigned_agent"&&["Preparing","Ready for pickup"].includes(newStatus)&&(!order.merchantSettlement||order.merchantSettlement.status!=="confirmed"))return res.status(409).json({error:"The agent must settle the merchant and the merchant must confirm receipt before preparation."});
     if (order.paymentMethod === "foodback" && order.status === "Awaiting admin approval") {
       return res.status(403).json({ error: "FoodBack orders must be approved or rejected by the ultimate admin before fulfilment." });
     }

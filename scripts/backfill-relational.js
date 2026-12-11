@@ -54,6 +54,24 @@ function safeProfile(record) {
   delete copy.vendorVerification;
   return copy;
 }
+function safeOrderData(order) {
+  const copy = { ...asObject(order) };
+  delete copy.paymentReceiptEncrypted;
+  delete copy.paymentReceiptHistory;
+  delete copy.paymentBankAccountEncrypted;
+  delete copy.paymentBankAccount;
+  copy.items = asArray(order?.items).map(item => {
+    const safe = { ...asObject(item) };
+    const image = String(safe.imageUrl || safe.image_url || "");
+    if (image.startsWith("data:image/")) {
+      delete safe.imageUrl;
+      delete safe.image_url;
+      safe.legacyImageRemainsInAppStore = true;
+    }
+    return safe;
+  });
+  return copy;
+}
 function normalizeOrderStatus(status) {
   const value = String(status || "Awaiting payment");
   if (value === "Completed") return "completed";
@@ -341,7 +359,7 @@ async function backfill(client) {
          item_name_snapshot=EXCLUDED.item_name_snapshot,quantity=EXCLUDED.quantity,
          unit_price_minor=EXCLUDED.unit_price_minor,line_total_minor=EXCLUDED.line_total_minor,item_data=EXCLUDED.item_data`,
         ["legacy-item:" + orderId + ":" + index, merchantOrderId, itemId || null,
-         String(item.name || "Legacy item"), qty, unit, unit * qty, JSON.stringify(item)]
+         String(item.name || "Legacy item"), qty, unit, unit * qty, JSON.stringify(safeOrderData({ items: [item] }).items[0])]
       );
       write("coc_order_items", row);
     }

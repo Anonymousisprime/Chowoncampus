@@ -5051,11 +5051,12 @@ function assignReadyOrders() {
     order.assignedAgentId && !["Completed", "Cancelled"].includes(order.status)
   ).map(order => order.assignedAgentId));
   const waiting = orders.filter(order =>
-    order.status === "Ready for pickup" && !order.assignedAgentId
+    !order.assignedAgentId && (order.status === "Ready for pickup" || (order.status === "Awaiting payment" && order.collectionModel === "assigned_agent" && order.paymentMethod === "bank_transfer"))
   );
   let changed = false;
 
   for (const order of waiting) {
+    const collectionOffer = order.collectionModel === "assigned_agent" && order.status === "Awaiting payment";
     let tried = new Set(Array.isArray(order.offeredAgentIds) ? order.offeredAgentIds : []);
     // GPS improves nearest-agent ranking, but must never prevent a delivery from
     // being assigned. Browser background throttling and missing merchant pins
@@ -5071,6 +5072,7 @@ function assignReadyOrders() {
 
     const eligible = records.filter(agent => {
       if (!agent.online || busyAgentIds.has(agent.id) || agent.activeOrderId) return false;
+      if (collectionOffer && (agent.payoutAccountStatus !== "approved" || !agent.payoutAccountEncrypted)) return false;
       // Room orders are restricted to Leg Agents whose recorded gender
       // matches the student's own gender selected at checkout.
       if (order.deliveryType === "room" && String(agent.agentType || "leg").toLowerCase() !== "leg") return false;
@@ -5137,14 +5139,16 @@ function assignReadyOrders() {
     order.assignedAgentId = agent.id;
     order.assignmentOfferedAt = now.toISOString();
     order.assignmentExpiresAt = new Date(now.getTime() + 75 * 1000).toISOString();
-    order.pickupVerificationCode = createPickupVerificationCode();
-    order.pickupCodeAttempts = 0;
-    order.pickupCodeLocked = false;
-    order.pickupCodeVerifiedAt = null;
+    if(!collectionOffer){
+      order.pickupVerificationCode = createPickupVerificationCode();
+      order.pickupCodeAttempts = 0;
+      order.pickupCodeLocked = false;
+      order.pickupCodeVerifiedAt = null;
+    }
     order.offeredAgentIds = [...tried, agent.id];
     order.updatedAt = now.toISOString();
     order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
-    order.statusHistory.push({ status: "Delivery assignment offered", at: now.toISOString(), by: "system" });
+    order.statusHistory.push({ status: collectionOffer ? "Collection assignment offered" : "Delivery assignment offered", at: now.toISOString(), by: "system" });
     agent.activeOrderId = order.id;
     agent.lastAssignedAt = now.toISOString();
     busyAgentIds.add(agent.id);
@@ -5160,11 +5164,11 @@ function assignReadyOrders() {
     const destinationMap = hasDestinationPin
       ? ` Map: https://maps.google.com/?q=${destinationLatitude},${destinationLongitude}.`
       : "";
-    createNotification({ role: "agent", agentId: agent.id }, "Pickup request — 75 seconds to accept",
-      `Order ${order.id} is ready for pickup at ${order.restaurantName}. DELIVERY DESTINATION: ${deliveryDestination}.${destinationMap} Review the destination before accepting. Accept within 75 seconds or it will be offered to another agent.`, order.id);
-    createNotification({ role: "student", username: order.customerPhone }, "Finding a delivery agent",
-      `A pickup request for order ${order.id} has been sent to ${agent.name}.`, order.id);
-    createNotification({ role: "admin" }, "Pickup request sent",
+    createNotification({ role: "agent", agentId: agent.id }, collectionOffer ? "Payment collection request — 75 seconds to accept" : "Pickup request — 75 seconds to accept",
+      collectionOffer ? `Accept collection for order ${order.id}. You will receive the student payment into your verified account and settle the merchant after Ultimate Admin verifies the transfer.` : `Order ${order.id} is ready for pickup at ${order.restaurantName}. DELIVERY DESTINATION: ${deliveryDestination}.${destinationMap} Review the destination before accepting. Accept within 75 seconds or it will be offered to another agent.`, order.id);
+    createNotification({ role: "student", username: order.customerPhone }, collectionOffer ? "Finding your collection agent" : "Finding a delivery agent",
+      collectionOffer ? `A collection request for order ${order.id} has been sent to ${agent.name}. Your payment account will appear after the agent accepts.` : `A pickup request for order ${order.id} has been sent to ${agent.name}.`, order.id);
+    createNotification({ role: "admin" }, collectionOffer ? "Collection request sent" : "Pickup request sent",
       `${agent.name} has 75 seconds to accept order ${order.id}.`, order.id);
     if (order.merchantType === "business") createNotification({ role: "business", businessId: order.businessId }, "Delivery agent notified", `${agent.name} has 75 seconds to accept pickup for ${order.id}.`, order.id);
     else createNotification({ role: "restaurant", restaurantId: order.restaurantId }, "Delivery agent notified", `${agent.name} has 75 seconds to accept pickup for ${order.id}.`, order.id);
@@ -5193,7 +5197,8 @@ function expireUnacceptedOffers() {
   let agentsChanged = false;
 
   for (const order of orders) {
-    if (order.status !== "Ready for pickup" || !order.assignedAgentId ||
+    const collectionOffer = order.collectionModel === "assigned_agent" && order.status === "Awaiting payment";
+    if ((order.status !== "Ready for pickup" && !collectionOffer) || !order.assignedAgentId ||
         !order.assignmentExpiresAt || order.assignmentAcceptedAt) continue;
     if (new Date(order.assignmentExpiresAt).getTime() > now) continue;
 

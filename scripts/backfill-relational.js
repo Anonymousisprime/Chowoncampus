@@ -102,18 +102,30 @@ async function backfill(client) {
     const profile = safeProfile(student);
     const result = await client.query(
       `INSERT INTO coc_students
-       (id, email, full_name, phone, account_status, password_hash, premium_expires_at, created_at, updated_at, profile_data)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamptz,NOW()),NOW(),$9::jsonb)
+       (id, email, full_name, phone, account_status, password_hash, password_salt, premium_expires_at, created_at, updated_at, profile_data)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::timestamptz,NOW()),NOW(),$10::jsonb)
        ON CONFLICT (id) DO UPDATE SET email=EXCLUDED.email, full_name=EXCLUDED.full_name,
        phone=EXCLUDED.phone, account_status=EXCLUDED.account_status,
-       password_hash=EXCLUDED.password_hash, premium_expires_at=EXCLUDED.premium_expires_at,
+       password_hash=EXCLUDED.password_hash, password_salt=EXCLUDED.password_salt, premium_expires_at=EXCLUDED.premium_expires_at,
        profile_data=EXCLUDED.profile_data, updated_at=NOW()`,
       [String(student.id), safeEmail, String(student.name || "Student"),
        String(student.phone), student.banned ? "suspended" : "active",
-       student.passwordHash || null, isoOrNull(student.premiumExpiresAt),
+       student.passwordHash || null, student.passwordSalt || null, isoOrNull(student.premiumExpiresAt),
        isoOrNull(student.createdAt), JSON.stringify(profile)]
     );
     write("coc_students", result);
+    if (student.passwordSalt && student.passwordHash) {
+      const credential = await client.query(
+        `INSERT INTO coc_account_credentials
+         (id,principal_type,principal_id,username,password_salt,password_hash,credential_data)
+         VALUES ($1,'student',$2,$3,$4,$5,'{}'::jsonb)
+         ON CONFLICT (principal_type,principal_id) DO UPDATE SET username=EXCLUDED.username,
+         password_salt=EXCLUDED.password_salt,password_hash=EXCLUDED.password_hash,updated_at=NOW()`,
+        ["legacy-credential:student:" + String(student.id), String(student.id), String(student.phone),
+         String(student.passwordSalt), String(student.passwordHash)]
+      );
+      write("coc_account_credentials", credential);
+    }
   }
 
   const merchantRecords = [
@@ -135,7 +147,7 @@ async function backfill(client) {
   for (const entry of addedRestaurants) {
     if (entry?.restaurant?.id) merchantRecords.push({
       id: String(entry.restaurant.id), name: String(entry.restaurant.name || "Restaurant"),
-      merchant_type: "restaurant", record: { ...entry.restaurant, accountUsername: entry.username || null }
+      merchant_type: "restaurant", record: { ...entry.restaurant, username: entry.username || null, passwordSalt: entry.passwordSalt || null, passwordHash: entry.passwordHash || null }
     });
   }
   for (const business of businesses) {
@@ -164,6 +176,19 @@ async function backfill(client) {
        isoOrNull(record.createdAt), JSON.stringify(safeProfile(record))]
     );
     write("coc_merchants", result);
+    if (record.username && record.passwordSalt && record.passwordHash) {
+      const credential = await client.query(
+        `INSERT INTO coc_account_credentials
+         (id,principal_type,principal_id,username,password_salt,password_hash,credential_data)
+         VALUES ($1,'merchant',$2,$3,$4,$5,$6::jsonb)
+         ON CONFLICT (principal_type,principal_id) DO UPDATE SET username=EXCLUDED.username,
+         password_salt=EXCLUDED.password_salt,password_hash=EXCLUDED.password_hash,
+         credential_data=EXCLUDED.credential_data,updated_at=NOW()`,
+        ["legacy-credential:merchant:" + merchant.id, merchant.id, String(record.username),
+         String(record.passwordSalt), String(record.passwordHash), JSON.stringify({ merchantType: merchant.merchant_type })]
+      );
+      write("coc_account_credentials", credential);
+    }
 
     const items = asArray(record.items).length ? asArray(record.items) :
       asArray(record.products).length ? asArray(record.products) : asArray(menus[merchant.id]);
@@ -206,6 +231,18 @@ async function backfill(client) {
        isoOrNull(agent.locationUpdatedAt), isoOrNull(agent.createdAt), JSON.stringify(safeProfile(agent))]
     );
     write("coc_delivery_agents", result);
+    if (agent.username && agent.passwordSalt && agent.passwordHash) {
+      const credential = await client.query(
+        `INSERT INTO coc_account_credentials
+         (id,principal_type,principal_id,username,password_salt,password_hash,credential_data)
+         VALUES ($1,'agent',$2,$3,$4,$5,'{}'::jsonb)
+         ON CONFLICT (principal_type,principal_id) DO UPDATE SET username=EXCLUDED.username,
+         password_salt=EXCLUDED.password_salt,password_hash=EXCLUDED.password_hash,updated_at=NOW()`,
+        ["legacy-credential:agent:" + String(agent.id), String(agent.id), String(agent.username),
+         String(agent.passwordSalt), String(agent.passwordHash)]
+      );
+      write("coc_account_credentials", credential);
+    }
   }
 
   for (const order of legacyOrders) {

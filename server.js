@@ -8,9 +8,30 @@ const crypto = require("crypto");
 
 const { Pool } = require("pg");
 const webPush = require("web-push");
+const RELATIONAL_SHADOW_SYNC = process.env.COC_RELATIONAL_SHADOW_SYNC === "true";
+const RELATIONAL_SYNC_KEYS = new Set(["orders", "students", "addedRestaurants", "otherBusinesses", "deliveryAgents", "restaurantMenus", "restaurantLocations", "restaurantOperations", "restaurantSuspensions", "vendorVerifications"]);
 const storagePool = process.env.DATABASE_URL
   ? new Pool({ connectionString: process.env.DATABASE_URL, max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000, statement_timeout: 15000, query_timeout: 15000, lock_timeout: 10000 })
   : null;
+
+ // Optional relational shadow sync. Legacy JSONB remains authoritative until an
+ // explicit, tested cutover. A shadow-sync failure must never block legacy writes.
+async function syncRelationalShadow() {
+  if (!RELATIONAL_SHADOW_SYNC || !storagePool) return;
+  const { backfill: backfillRelationalSnapshot } = require("./scripts/backfill-relational");
+  const client = await storagePool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await backfillRelationalSnapshot(client);
+    await client.query("COMMIT");
+    console.log("Relational shadow sync complete:", JSON.stringify(result.counts));
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Relational shadow sync failed; legacy storage remains authoritative:", error.message);
+  } finally {
+    client.release();
+  }
+}
 const storageCache = new Map();
 const persistedOrderSnapshot = new Map();
 let storageWriteQueue = Promise.resolve();
@@ -202,6 +223,7 @@ function saveStoredJson(filePath, data) {
           );
           persistedOrderSnapshot.set(id, order.serialized);
         }
+        if (RELATIONAL_SYNC_KEYS.has(key)) await syncRelationalShadow();
       });
       storageWriteQueue.catch(error => {
         console.error("PostgreSQL order persistence failed:", error.message);
@@ -209,14 +231,15 @@ function saveStoredJson(filePath, data) {
       return;
     }
     const serialized = JSON.stringify(data);
-    storageWriteQueue = storageWriteQueue.catch(() => {}).then(() =>
-      storagePool.query(
+    storageWriteQueue = storageWriteQueue.catch(() => {}).then(async () => {
+      await storagePool.query(
         `INSERT INTO coc_app_store (store_key, data, updated_at)
          VALUES ($1, $2::jsonb, NOW())
          ON CONFLICT (store_key) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
         [key, serialized]
-      )
-    );
+      );
+      if (RELATIONAL_SYNC_KEYS.has(key)) await syncRelationalShadow();
+    });
     storageWriteQueue.catch(error => {
       console.error("PostgreSQL persistence write failed for " + key + ":", error.message);
     });
@@ -230,6 +253,7 @@ function saveStoredJson(filePath, data) {
 
 async function start() {
   await initializePersistentStorage();
+  await syncRelationalShadow();
 
 const app = express();
 const PORT = process.env.PORT || (process.env.RENDER_SERVICE_ID ? 10000 : 3000);
@@ -817,7 +841,8 @@ function requireRole(...roles) {
 function isVerifiedOrderPayment(order) { return String(order?.paymentStatus || "").startsWith("Paid —") || order?.paymentStatus === "Paid — demo verified"; }
 
 function publicOrder(order, includeReceipt = false) {
-  const { chatMessages, paymentEmail, deliveryCode, deliveryCodeAttempts, deliveryCodeLocked, pickupVerificationCode, pickupCodeAttempts, pickupCodeLocked, pickupCodeVerifiedAt, pickupCodeVerifiedBy, paymentReceiptEncrypted, paymentReceiptHistory, paymentReferenceHistory, paymentReceiptMimeType, paymentReceiptFileName, paymentReceiptUploadedAt, transactionReference, paymentVerification, paymentBankAccountEncrypted, merchantWhatsAppNumber, ...safeOrder } = order;
+  const { chatMessages, paymentEmail, deliveryCode, deliveryCodeAttempts, deliveryCodeLocked, pickupVerificationCode, pickupCodeAttempts, pickupCodeLocked, pickupCodeVerifiedAt, pickupCodeVerifiedBy, paymentReceiptEncrypted, paymentReceiptHistory, paymentReferenceHistory, paymentReceiptMimeType, paymentReceiptFileName, paymentReceiptUploadedAt, transactionReference, paymentVerification, paymentBankAccountEncrypted, merchantWhatsAppNumber, merchantSettlement, ...safeOrder } = order;
+  if(merchantSettlement){const {evidenceEncrypted,...safeSettlement}=merchantSettlement;safeOrder.merchantSettlement=safeSettlement;}
   if (includeReceipt && paymentReceiptEncrypted) {
     try {
       safeOrder.paymentReceiptDataUrl = "data:" + String(order.paymentReceiptMimeType || "image/jpeg") + ";base64," + decryptVendorDocument(paymentReceiptEncrypted).toString("base64");
@@ -851,6 +876,20 @@ function studentPublicOrder(order, username) {
   // A bank-transfer payment request has an internal database key, but no student-facing
   // COC order number or handover code until the merchant confirms actual bank credit.
   if (order.customerPhone === username && order.deliveryCode && !["Completed", "Cancelled"].includes(order.status) && (order.paymentMethod !== "bank_transfer" || isVerifiedOrderPayment(order))) safeOrder.deliveryCode = order.deliveryCode;
+  if(order.customerPhone===username&&order.collectionModel==="assigned_agent"){
+    safeOrder.collectionAgentName=readAgentRecords().find(a=>String(a.id)===String(order.assignedAgentId))?.name||null;
+    if(order.assignmentAcceptedAt){
+      const agent=readAgentRecords().find(a=>String(a.id)===String(order.assignedAgentId));
+      try{
+        const account=agent?.payoutAccountStatus==="approved"&&agent.payoutAccountEncrypted?JSON.parse(decryptVendorDocument(agent.payoutAccountEncrypted).toString("utf8")):null;
+        if(account?.bankName&&account?.accountName&&/^\d{10}$/.test(String(account.accountNumber||"")))safeOrder.paymentBankAccount=account;
+        else safeOrder.paymentBankAccountUnavailable=true;
+      }catch{safeOrder.paymentBankAccountUnavailable=true;}
+    }else safeOrder.paymentBankAccountUnavailable=true;
+    safeOrder.paymentReceiptSubmitted=Boolean(order.paymentReceiptEncrypted&&order.paymentVerification?.status!=="rejected");
+    safeOrder.paymentReceiptSubmittedAt=safeOrder.paymentReceiptSubmitted?(order.paymentReceiptUploadedAt||null):null;
+    return safeOrder;
+  }
   if (order.customerPhone === username && order.paymentMethod === "bank_transfer") {
     safeOrder.paymentReceiptSubmitted = Boolean(order.paymentReceiptEncrypted && order.paymentVerification?.status !== "rejected");
     safeOrder.paymentReceiptSubmittedAt = safeOrder.paymentReceiptSubmitted ? (order.paymentReceiptUploadedAt || null) : null;
@@ -1954,6 +1993,39 @@ app.put("/api/merchant/payment-settings", requireLogin, (req, res) => {
   res.set("Cache-Control", "no-store, private");
   res.json({ ok: true, settings: maskedMerchantPaymentSettings(merchant), message: "Bank details submitted for Ultimate Admin approval. They cannot receive transfers through checkout until approved." });
 });
+
+app.get("/api/agent/payout-account",requireRole("agent"),(req,res)=>{
+ const a=readAgentRecords().find(x=>String(x.id)===String(req.account.agentId));if(!a)return res.status(404).json({error:"Agent not found."});
+ res.set("Cache-Control","no-store, private");res.json({account:{bankName:a.payoutBankName||"",accountName:a.payoutAccountName||"",accountLast4:a.payoutAccountLast4||"",status:a.payoutAccountStatus||"not_submitted",rejectionReason:a.payoutAccountRejectionReason||""}});
+});
+app.put("/api/agent/payout-account",requireRole("agent"),(req,res)=>{
+ const bankName=String(req.body.bankName||"").trim().slice(0,100),accountName=String(req.body.accountName||"").trim().slice(0,120),number=String(req.body.accountNumber||"").replace(/\s/g,"");
+ if(bankName.length<2||accountName.length<2||!/^\d{10}$/.test(number))return res.status(400).json({error:"Enter a bank name, account name and valid 10-digit Nigerian account number."});
+ const records=readAgentRecords(),a=records.find(x=>String(x.id)===String(req.account.agentId));if(!a)return res.status(404).json({error:"Agent not found."});
+ if(readOrders().some(o=>String(o.assignedAgentId)===String(a.id)&&!["Completed","Cancelled"].includes(o.status)))return res.status(409).json({error:"Account changes are locked while you have an active order."});
+ try{a.payoutAccountEncrypted=encryptVendorDocument(Buffer.from(JSON.stringify({bankName,accountName,accountNumber:number}),"utf8"));}catch{return res.status(503).json({error:"Secure bank-account storage is unavailable."});}
+ const now=new Date().toISOString();Object.assign(a,{payoutBankName:bankName,payoutAccountName:accountName,payoutAccountLast4:number.slice(-4),payoutAccountStatus:"pending",payoutAccountSubmittedAt:now,payoutAccountReviewedAt:null,payoutAccountReviewedBy:null,payoutAccountRejectionReason:""});
+ a.payoutAccountHistory=Array.isArray(a.payoutAccountHistory)?a.payoutAccountHistory:[];a.payoutAccountHistory.push({action:"submitted",at:now,by:req.account.username,accountLast4:number.slice(-4)});
+ saveAgentRecords(records);recordOperationsEvent({type:"agent_payout_account_submitted",entityType:"agent",entityId:a.id,entityName:a.name,actorRole:"agent",actorId:req.account.username,details:"Agent submitted designated collection account for Ultimate Admin verification."});
+ createNotification({role:"admin"},"Agent bank account needs verification",a.name+" submitted a designated collection account.",a.id);
+ res.set("Cache-Control","no-store, private");res.json({ok:true,account:{bankName,accountName,accountLast4:number.slice(-4),status:"pending"},message:"Submitted for Ultimate Admin verification. It cannot receive payments until approved."});
+});
+app.get("/api/superadmin/agent-payout-accounts",requireSuperAdmin,(req,res)=>{
+ res.set("Cache-Control","no-store, private");res.json({accounts:readAgentRecords().map(a=>({id:a.id,name:a.name,username:a.username,bankName:a.payoutBankName||"",accountName:a.payoutAccountName||"",accountLast4:a.payoutAccountLast4||"",status:a.payoutAccountStatus||"not_submitted",submittedAt:a.payoutAccountSubmittedAt||null,reviewedAt:a.payoutAccountReviewedAt||null,rejectionReason:a.payoutAccountRejectionReason||""}))});
+});
+app.post("/api/superadmin/agent-payout-accounts/:id/review",requireSuperAdmin,(req,res)=>{
+ const decision=String(req.body.decision||"").toLowerCase(),reason=String(req.body.reason||"").trim().slice(0,300);
+ if(!["approved","rejected"].includes(decision))return res.status(400).json({error:"Choose approve or reject."});
+ if(decision==="rejected"&&reason.length<5)return res.status(400).json({error:"Provide a rejection reason."});
+ const records=readAgentRecords(),a=records.find(x=>String(x.id)===String(req.params.id));if(!a||!a.payoutAccountEncrypted)return res.status(404).json({error:"Agent bank account not found."});
+ if(readOrders().some(o=>String(o.assignedAgentId)===String(a.id)&&!["Completed","Cancelled"].includes(o.status)))return res.status(409).json({error:"Agent has an active order; account review is locked."});
+ const now=new Date().toISOString();Object.assign(a,{payoutAccountStatus:decision,payoutAccountReviewedAt:now,payoutAccountReviewedBy:req.account.username,payoutAccountRejectionReason:decision==="rejected"?reason:""});
+ a.payoutAccountHistory=Array.isArray(a.payoutAccountHistory)?a.payoutAccountHistory:[];a.payoutAccountHistory.push({action:decision,at:now,by:req.account.username,reason});saveAgentRecords(records);
+ recordOperationsEvent({type:"agent_payout_account_"+decision,entityType:"agent",entityId:a.id,entityName:a.name,actorRole:"ultimate_admin",actorId:req.account.username,details:"Agent collection account "+decision});
+ createNotification({role:"agent",agentId:a.id},"Collection account "+decision,decision==="approved"?"Your collection account is approved.":"Your account was rejected: "+reason,a.id);
+ res.json({ok:true,status:decision});
+});
+
 app.get("/api/student/restaurant-bank-accounts", requireRole("student"), (req, res) => {
   // Never disclose every merchant's bank account to every student.
   // A student may only receive payment details for their own active,
@@ -1969,6 +2041,22 @@ app.get("/api/student/restaurant-bank-accounts", requireRole("student"), (req, r
   const restaurantSettings = readRestaurantPaymentSettings();
   const seen = new Set();
   for (const order of ownOrders) {
+    if(order.collectionModel==="assigned_agent"){
+      if(!order.assignedAgentId||!order.assignmentAcceptedAt){accountIssues.push({merchantName:order.restaurantName||"Your merchant",orderId:order.id,reason:"Waiting for your assigned delivery agent to accept. Do not transfer to a restaurant account."});continue;}
+      const agent=readAgentRecords().find(a=>String(a.id)===String(order.assignedAgentId));
+      if(!agent||agent.payoutAccountStatus!=="approved"||!agent.payoutAccountEncrypted){
+        accountIssues.push({merchantName:order.restaurantName||"Your merchant",orderId:order.id,reason:"Your assigned agent does not have an active verified collection account. Do not transfer."});continue;
+      }
+      try{
+        const account=JSON.parse(decryptVendorDocument(agent.payoutAccountEncrypted).toString("utf8"));
+        if(!account.bankName||!account.accountName||!/^\d{10}$/.test(String(account.accountNumber||"")))throw new Error("Invalid account details");
+        accounts.push({merchantType:"agent",merchantId:agent.id,merchantName:agent.name+" (assigned delivery agent)",bankName:account.bankName,accountName:account.accountName,accountNumber:account.accountNumber,orderIds:[order.id],orderTotal:Number(order.total)||0});
+        continue;
+      }catch(error){
+        console.error("Assigned agent collection account could not be decrypted:",agent.id,error.message);
+        accountIssues.push({merchantName:order.restaurantName||"Your merchant",orderId:order.id,reason:"The assigned agent's verified bank account could not be loaded. Do not transfer."});continue;
+      }
+    }
     let merchant = null;
     if (order.merchantType === "business" && order.businessId) {
       merchant = readOtherBusinesses().find(item =>
@@ -2505,6 +2593,7 @@ app.post("/api/orders", requireRole("student"), (req, res) => {
   }
 
   const order = {
+    collectionModel: paymentMethod === "bank_transfer" && !(process.env.NODE_ENV === "test" && process.env.COC_TEST_LEGACY_DIRECTPAY === "true") ? "assigned_agent" : null,
     id: paymentMethod === "bank_transfer" ? "PAYREQ-" + crypto.randomUUID() : `COC-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
     orderNumber: null,
     customerName: customerName.trim(),
@@ -2537,7 +2626,7 @@ app.post("/api/orders", requireRole("student"), (req, res) => {
     total: orderTotal,
     paymentMethod,
     paymentExpiresAt: paymentMethod === "bank_transfer" ? new Date(Date.now() + 5 * 60 * 1000).toISOString() : null,
-    paymentBankAccountEncrypted: paymentMethod === "bank_transfer" ? merchant.paymentAccountEncrypted : null,
+    paymentBankAccountEncrypted: null,
     status: paymentMethod === "foodback" ? "Awaiting admin approval" : "Awaiting payment",
     statusHistory: [{ status: paymentMethod === "foodback" ? "Awaiting admin approval" : "Awaiting payment", at: new Date().toISOString(), by: "system" }],
     updatedAt: new Date().toISOString(),
@@ -2556,6 +2645,7 @@ app.post("/api/orders", requireRole("student"), (req, res) => {
     const orders = readOrders();
     orders.unshift(order);
     saveOrders(orders);
+    if(order.collectionModel==="assigned_agent")assignReadyOrders();
     if (paymentMethod === "foodback") {
       const students = readStudents();
       const walletStudent = students.find(item => item.phone === customerPhone);
@@ -2606,6 +2696,11 @@ app.post("/api/orders/:id/bank-transfer/submit", requireRole("student"), (req, r
   if (order.paymentMethod !== "bank_transfer") return res.status(400).json({ error: "This order does not use bank transfer." });
   if (isVerifiedOrderPayment(order)) return res.status(409).json({ error: "This order is already marked as paid." });
   if (order.status === "Cancelled") return res.status(409).json({ error: "This order has been cancelled." });
+  if(order.collectionModel==="assigned_agent"){
+    const a=readAgentRecords().find(x=>String(x.id)===String(order.assignedAgentId));
+    if(!order.assignmentAcceptedAt||!a||a.payoutAccountStatus!=="approved"||!a.payoutAccountEncrypted)
+      return res.status(409).json({error:"Your assigned agent must accept the order and have an approved collection account before you transfer."});
+  }
   const transactionReference = String(req.body.transactionReference || "").trim().slice(0, 120);
   const mimeType = String(req.body.mimeType || "").toLowerCase();
   const data = String(req.body.receiptDataBase64 || "");
@@ -2640,14 +2735,17 @@ app.post("/api/orders/:id/bank-transfer/submit", requireRole("student"), (req, r
     order.transactionReference = transactionReference;
     const history = Array.isArray(order.paymentVerification?.history) ? order.paymentVerification.history : [];
     order.paymentVerification = { status: "pending", submittedAt: now, submittedBy: req.account.username, history: [...history, { action: "receipt_submitted", at: now, by: req.account.username, role: "student" }] };
-    order.paymentStatus = "Bank transfer — awaiting restaurant verification";
+    order.paymentStatus = order.collectionModel==="assigned_agent" ? "Bank transfer — awaiting Ultimate Admin verification" : "Bank transfer — awaiting restaurant verification";
     order.updatedAt = now;
     saveOrders(orders);
-    recordOperationsEvent({ type: "bank_transfer_receipt_submitted", entityType: "order", entityId: order.id, entityName: order.restaurantName, actorRole: "student", actorId: req.account.username, details: "Student submitted a bank-transfer receipt for merchant verification." });
-    createNotification({ role: "student", username: order.customerPhone }, "Receipt submitted", "Your receipt for " + order.id + " was submitted for merchant verification.", order.id);
-    if (order.merchantType === "business") createNotification({ role: "business", businessId: order.businessId }, "Bank transfer receipt submitted", order.id + ": " + order.customerName + " submitted a receipt. Check your bank account before confirming.", order.id);
-    else createNotification({ role: "restaurant", restaurantId: order.restaurantId }, "Bank transfer receipt submitted", order.id + ": " + order.customerName + " submitted a receipt. Check your bank account before confirming.", order.id);
-    createNotification({ role: "admin" }, "Bank transfer needs review", order.id + " has a receipt awaiting merchant verification.", order.id);
+    recordOperationsEvent({ type: "bank_transfer_receipt_submitted", entityType: "order", entityId: order.id, entityName: order.restaurantName, actorRole: "student", actorId: req.account.username, details: order.collectionModel==="assigned_agent" ? "Student submitted a bank-transfer receipt for Ultimate Admin verification of payment to the assigned agent." : "Student submitted a bank-transfer receipt for merchant verification." });
+    createNotification({ role: "student", username: order.customerPhone }, "Receipt submitted", order.collectionModel==="assigned_agent" ? "Your receipt for " + order.id + " was submitted for Ultimate Admin verification." : "Your receipt for " + order.id + " was submitted for merchant verification.", order.id);
+    if(order.collectionModel==="assigned_agent") createNotification({role:"admin"},"Agent collection payment needs verification",order.id+" has a receipt awaiting Ultimate Admin review.",order.id);
+    else {
+      if (order.merchantType === "business") createNotification({ role: "business", businessId: order.businessId }, "Bank transfer receipt submitted", order.id + ": " + order.customerName + " submitted a receipt. Check your bank account before confirming.", order.id);
+      else createNotification({ role: "restaurant", restaurantId: order.restaurantId }, "Bank transfer receipt submitted", order.id + ": " + order.customerName + " submitted a receipt. Check your bank account before confirming.", order.id);
+      createNotification({ role: "admin" }, "Bank transfer needs review", order.id + " has a receipt awaiting merchant verification.", order.id);
+    }
     res.setHeader("Cache-Control", "no-store, private");
     return res.json({ ok: true, order: studentPublicOrder(order, req.account.username), message: "Receipt submitted. The business must confirm that the money actually arrived in its bank account." });
   } catch (error) {
@@ -2662,6 +2760,7 @@ app.post("/api/orders/:id/bank-transfer/verify", requireLogin, (req, res) => {
   const orders = readOrders();
   const order = orders.find(item => item.id === req.params.id);
   if (!order) return res.status(404).json({ error: "Order not found." });
+  if(order.collectionModel==="assigned_agent")return res.status(403).json({error:"Only Ultimate Admin can verify student payments collected by an assigned agent."});
   const ownsOrder = role === "restaurant"
     ? order.merchantType === "restaurant" && String(order.restaurantId) === String(req.account.restaurantId)
     : order.merchantType === "business" && String(order.businessId) === String(req.account.businessId);
@@ -2720,14 +2819,28 @@ app.post("/api/superadmin/orders/:id/bank-transfer/override", requireSuperAdmin,
   const history = Array.isArray(order.paymentVerification?.history) ? order.paymentVerification.history : [];
   order.paymentVerification = { status: decision === "received" ? "verified" : "rejected", decision, reason, overridden: true, verifiedAt: now, verifiedBy: req.account.username, verifiedRole: "ultimate_admin", history: [...history, { action: "admin_override_" + decision, at: now, by: req.account.username, role: "ultimate_admin", reason }] };
   if (decision === "received") {
-    if (!order.orderNumber) order.orderNumber = `COC-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
-    if (!order.deliveryCode) order.deliveryCode = createDeliveryCode();
-    order.paymentStatus = "Paid — bank transfer verified";
-    order.paidAt = now;
-    order.status = "Confirmed";
+    if(order.collectionModel==="assigned_agent"){
+      const a=readAgentRecords().find(x=>String(x.id)===String(order.assignedAgentId));
+      if(!a||!order.assignmentAcceptedAt||a.payoutAccountStatus!=="approved"||!a.payoutAccountEncrypted)
+        return res.status(409).json({error:"The assigned agent must accept this order and have a verified collection account before payment confirmation."});
+      order.paymentStatus="Paid — bank transfer verified by Ultimate Admin; merchant settlement pending";
+      order.paidAt=now;order.status="Awaiting merchant settlement";
+      order.merchantSettlement=order.merchantSettlement||{id:"MSET-"+crypto.randomBytes(6).toString("hex").toUpperCase(),agentId:a.id,merchantType:order.merchantType||"restaurant",merchantId:order.merchantType==="business"?order.businessId:order.restaurantId,merchantName:order.restaurantName||order.businessName||"Merchant",amount:(Number(order.subtotal)||0)+(Number(order.takeawayFee)||0),platformServiceFeeDue:Number(order.paymentFee)||0,deliveryFee:Number(order.deliveryFee)||0,roomDeliveryFee:Number(order.roomDeliveryFee)||0,platformServiceFeeStatus:"awaiting_admin_reconciliation",status:"awaiting_agent_payment",createdAt:now};
+      order.statusHistory=Array.isArray(order.statusHistory)?order.statusHistory:[];
+      order.statusHistory.push({status:"Awaiting merchant settlement",at:now,by:req.account.username+" (Ultimate Admin payment verification)"});
+      createNotification({role:"agent",agentId:a.id},"Merchant settlement required",`Transfer ₦${Number(order.merchantSettlement.amount).toLocaleString("en-NG")} to ${order.merchantSettlement.merchantName} for ${order.id}, then submit your transfer proof.`,order.id);
+      if(order.merchantType==="business")createNotification({role:"business",businessId:order.businessId},"Awaiting agent settlement",`Payment for ${order.id} is verified. The agent must settle your account before preparation.`,order.id);
+      else createNotification({role:"restaurant",restaurantId:order.restaurantId},"Awaiting agent settlement",`Payment for ${order.id} is verified. The agent must settle your account before preparation.`,order.id);
+    }else{
+      if (!order.orderNumber) order.orderNumber = `COC-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+      if (!order.deliveryCode) order.deliveryCode = createDeliveryCode();
+      order.paymentStatus = "Paid — bank transfer verified";
+      order.paidAt = now;
+      order.status = "Confirmed";
+    }
     order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
     order.statusHistory.push({ status: "Confirmed", at: now, by: req.account.username + " (ultimate admin override)" });
-    notifyOrderParties(order, "Payment verified by ChowOnCampus", "Ultimate Admin confirmed payment for " + order.id + ".");
+    if(order.collectionModel!=="assigned_agent")notifyOrderParties(order, "Payment verified by ChowOnCampus", "Ultimate Admin confirmed payment for " + order.id + ".");
   } else {
     order.paymentStatus = "Bank transfer rejected — admin override";
     if (order.status === "Confirmed") {
@@ -4939,11 +5052,12 @@ function assignReadyOrders() {
     order.assignedAgentId && !["Completed", "Cancelled"].includes(order.status)
   ).map(order => order.assignedAgentId));
   const waiting = orders.filter(order =>
-    order.status === "Ready for pickup" && !order.assignedAgentId
+    !order.assignedAgentId && (order.status === "Ready for pickup" || (order.status === "Awaiting payment" && order.collectionModel === "assigned_agent" && order.paymentMethod === "bank_transfer"))
   );
   let changed = false;
 
   for (const order of waiting) {
+    const collectionOffer = order.collectionModel === "assigned_agent" && order.status === "Awaiting payment";
     let tried = new Set(Array.isArray(order.offeredAgentIds) ? order.offeredAgentIds : []);
     // GPS improves nearest-agent ranking, but must never prevent a delivery from
     // being assigned. Browser background throttling and missing merchant pins
@@ -4959,6 +5073,7 @@ function assignReadyOrders() {
 
     const eligible = records.filter(agent => {
       if (!agent.online || busyAgentIds.has(agent.id) || agent.activeOrderId) return false;
+      if (collectionOffer && (agent.payoutAccountStatus !== "approved" || !agent.payoutAccountEncrypted)) return false;
       // Room orders are restricted to Leg Agents whose recorded gender
       // matches the student's own gender selected at checkout.
       if (order.deliveryType === "room" && String(agent.agentType || "leg").toLowerCase() !== "leg") return false;
@@ -5025,14 +5140,16 @@ function assignReadyOrders() {
     order.assignedAgentId = agent.id;
     order.assignmentOfferedAt = now.toISOString();
     order.assignmentExpiresAt = new Date(now.getTime() + 75 * 1000).toISOString();
-    order.pickupVerificationCode = createPickupVerificationCode();
-    order.pickupCodeAttempts = 0;
-    order.pickupCodeLocked = false;
-    order.pickupCodeVerifiedAt = null;
+    if(!collectionOffer){
+      order.pickupVerificationCode = createPickupVerificationCode();
+      order.pickupCodeAttempts = 0;
+      order.pickupCodeLocked = false;
+      order.pickupCodeVerifiedAt = null;
+    }
     order.offeredAgentIds = [...tried, agent.id];
     order.updatedAt = now.toISOString();
     order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
-    order.statusHistory.push({ status: "Delivery assignment offered", at: now.toISOString(), by: "system" });
+    order.statusHistory.push({ status: collectionOffer ? "Collection assignment offered" : "Delivery assignment offered", at: now.toISOString(), by: "system" });
     agent.activeOrderId = order.id;
     agent.lastAssignedAt = now.toISOString();
     busyAgentIds.add(agent.id);
@@ -5048,11 +5165,11 @@ function assignReadyOrders() {
     const destinationMap = hasDestinationPin
       ? ` Map: https://maps.google.com/?q=${destinationLatitude},${destinationLongitude}.`
       : "";
-    createNotification({ role: "agent", agentId: agent.id }, "Pickup request — 75 seconds to accept",
-      `Order ${order.id} is ready for pickup at ${order.restaurantName}. DELIVERY DESTINATION: ${deliveryDestination}.${destinationMap} Review the destination before accepting. Accept within 75 seconds or it will be offered to another agent.`, order.id);
-    createNotification({ role: "student", username: order.customerPhone }, "Finding a delivery agent",
-      `A pickup request for order ${order.id} has been sent to ${agent.name}.`, order.id);
-    createNotification({ role: "admin" }, "Pickup request sent",
+    createNotification({ role: "agent", agentId: agent.id }, collectionOffer ? "Payment collection request — 75 seconds to accept" : "Pickup request — 75 seconds to accept",
+      collectionOffer ? `Accept collection for order ${order.id}. You will receive the student payment into your verified account and settle the merchant after Ultimate Admin verifies the transfer.` : `Order ${order.id} is ready for pickup at ${order.restaurantName}. DELIVERY DESTINATION: ${deliveryDestination}.${destinationMap} Review the destination before accepting. Accept within 75 seconds or it will be offered to another agent.`, order.id);
+    createNotification({ role: "student", username: order.customerPhone }, collectionOffer ? "Finding your collection agent" : "Finding a delivery agent",
+      collectionOffer ? `A collection request for order ${order.id} has been sent to ${agent.name}. Your payment account will appear after the agent accepts.` : `A pickup request for order ${order.id} has been sent to ${agent.name}.`, order.id);
+    createNotification({ role: "admin" }, collectionOffer ? "Collection request sent" : "Pickup request sent",
       `${agent.name} has 75 seconds to accept order ${order.id}.`, order.id);
     if (order.merchantType === "business") createNotification({ role: "business", businessId: order.businessId }, "Delivery agent notified", `${agent.name} has 75 seconds to accept pickup for ${order.id}.`, order.id);
     else createNotification({ role: "restaurant", restaurantId: order.restaurantId }, "Delivery agent notified", `${agent.name} has 75 seconds to accept pickup for ${order.id}.`, order.id);
@@ -5081,7 +5198,8 @@ function expireUnacceptedOffers() {
   let agentsChanged = false;
 
   for (const order of orders) {
-    if (order.status !== "Ready for pickup" || !order.assignedAgentId ||
+    const collectionOffer = order.collectionModel === "assigned_agent" && order.status === "Awaiting payment";
+    if ((order.status !== "Ready for pickup" && !collectionOffer) || !order.assignedAgentId ||
         !order.assignmentExpiresAt || order.assignmentAcceptedAt) continue;
     if (new Date(order.assignmentExpiresAt).getTime() > now) continue;
 
@@ -5215,27 +5333,23 @@ app.post("/api/agent/assignments/:id/accept", requireRole("agent"), (req, res) =
     const order = orders.find(item => item.id === req.params.id);
     if (!order) return res.status(404).json({ error: "Order not found." });
     if (globalOperationsAreOffline() && !order.assignmentAcceptedAt) return res.status(423).json({ error: "ChowOnCampus is globally offline. Unaccepted pickup offers are paused; only deliveries already accepted before the shutdown may continue." });
-    if (order.assignedAgentId !== req.account.agentId || order.status !== "Ready for pickup") {
-      return res.status(409).json({ error: "This pickup offer is no longer assigned to you." });
-    }
+    const collectionOffer=order.paymentMethod==="bank_transfer"&&order.status==="Awaiting payment";
+    if(order.assignedAgentId!==req.account.agentId||(!collectionOffer&&order.status!=="Ready for pickup"))return res.status(409).json({error:"This pickup or collection offer is no longer assigned to you."});
     if (!order.assignmentExpiresAt || new Date(order.assignmentExpiresAt).getTime() <= Date.now()) {
       expireUnacceptedOffers();
       return res.status(409).json({ error: "The 75-second window expired. The order may have been offered to another agent." });
     }
     order.assignmentAcceptedAt = new Date().toISOString();
     order.assignmentExpiresAt = null;
-    if (!order.pickupVerificationCode) order.pickupVerificationCode = createPickupVerificationCode();
-    order.pickupCodeAttempts = 0;
-    order.pickupCodeLocked = false;
+    if(!collectionOffer){if(!order.pickupVerificationCode)order.pickupVerificationCode=createPickupVerificationCode();order.pickupCodeAttempts=0;order.pickupCodeLocked=false;}
     order.updatedAt = order.assignmentAcceptedAt;
     order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
-    order.statusHistory.push({ status: "Delivery assignment accepted", at: order.assignmentAcceptedAt, by: "agent" });
+    order.statusHistory.push({ status: collectionOffer ? "Collection agent accepted" : "Delivery assignment accepted", at: order.assignmentAcceptedAt, by: "agent" });
     recordOperationsEvent({ type: "delivery_assignment_accepted", entityType: "order", entityId: order.id, entityName: order.restaurantName || "Order", orderId: order.id, actorRole: "agent", actorId: req.account.username, details: "Assigned agent accepted the pickup offer." });
     saveOrders(orders);
     if (order.merchantType === "business") createNotification({ role: "business", businessId: order.businessId }, "Delivery agent accepted", `The delivery agent accepted pickup for ${order.id} and is heading to collect it.`, order.id);
     else createNotification({ role: "restaurant", restaurantId: order.restaurantId }, "Delivery agent accepted", `The delivery agent accepted pickup for ${order.id} and is heading to collect it.`, order.id);
-    createNotification({ role: "student", username: order.customerPhone }, "Delivery agent accepted",
-      `Your delivery agent accepted order ${order.id} and is heading to the restaurant.`, order.id);
+    createNotification({ role: "student", username: order.customerPhone }, collectionOffer ? "Payment account ready" : "Delivery agent accepted", collectionOffer ? `Your assigned agent accepted order ${order.id}. Their verified bank account is now available.` : `Your delivery agent accepted order ${order.id} and is heading to the restaurant.`, order.id);
     res.json({ ok: true, message: "Pickup accepted. Head to the restaurant." });
   } catch (error) {
     res.status(500).json({ error: "Could not accept this pickup offer." });
@@ -5337,6 +5451,12 @@ app.patch("/api/orders/:id/assign", requireRole("admin"), (req, res) => {
       });
     }
 
+    if(order.paymentMethod==="bank_transfer"){
+      const payout=readAgentRecords().find(a=>String(a.id)===String(agentId));
+      if(!payout||payout.payoutAccountStatus!=="approved"||!payout.payoutAccountEncrypted)return res.status(409).json({error:"This agent has no Ultimate Admin-approved collection account."});
+      if(order.paymentReceiptEncrypted||isVerifiedOrderPayment(order))return res.status(409).json({error:"Agent cannot be changed after payment evidence is submitted."});
+      order.assignmentAcceptedAt=null;order.assignmentExpiresAt=new Date(Date.now()+75*1000).toISOString();
+    }
     order.assignedAgentId = agentId;
     saveOrders(orders);
     const assignedAgent = agents.find(agent => agent.id === agentId);
@@ -5348,6 +5468,57 @@ app.patch("/api/orders/:id/assign", requireRole("admin"), (req, res) => {
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
+});
+
+
+app.post("/api/agent/orders/:id/merchant-settlement",requireRole("agent"),(req,res)=>{
+ const orders=readOrders(),o=orders.find(x=>x.id===req.params.id);if(!o)return res.status(404).json({error:"Order not found."});
+ if(o.assignedAgentId!==req.account.agentId)return res.status(403).json({error:"This order is not assigned to you."});
+ if(o.collectionModel!=="assigned_agent"||o.status!=="Awaiting merchant settlement"||!isVerifiedOrderPayment(o))return res.status(409).json({error:"This order is not ready for merchant settlement."});
+ if(!o.merchantSettlement||o.merchantSettlement.status!=="awaiting_agent_payment")return res.status(409).json({error:"Settlement is already submitted or processed."});
+ const reference=String(req.body.transferReference||"").trim().slice(0,120),mime=String(req.body.mimeType||"").toLowerCase(),data=String(req.body.receiptDataBase64||"");
+ if(reference.length<4)return res.status(400).json({error:"Enter the bank transfer reference."});
+ if(!["image/jpeg","image/png","image/webp","application/pdf"].includes(mime)||!/^[A-Za-z0-9+/]+=*$/.test(data))return res.status(400).json({error:"Upload a JPG, PNG, WEBP or PDF settlement receipt."});
+ const buf=Buffer.from(data,"base64");if(!buf.length||buf.length>5*1024*1024)return res.status(413).json({error:"Settlement proof must be 5 MB or smaller."});
+ if(orders.some(x=>String(x.merchantSettlement?.transferReference||"").toLowerCase()===reference.toLowerCase()))return res.status(409).json({error:"That settlement reference has already been used."});
+ let encrypted;try{encrypted=encryptVendorDocument(buf);}catch{return res.status(503).json({error:"Secure settlement evidence storage is unavailable."});}
+ const now=new Date().toISOString();Object.assign(o.merchantSettlement,{status:"evidence_submitted",transferReference:reference,evidenceEncrypted:encrypted,evidenceMimeType:mime,submittedAt:now});o.updatedAt=now;saveOrders(orders);
+ if(o.merchantType==="business")createNotification({role:"business",businessId:o.businessId},"Agent submitted settlement proof",`The agent submitted transfer evidence for ${o.id}. Confirm bank credit before preparation.`,o.id);
+ else createNotification({role:"restaurant",restaurantId:o.restaurantId},"Agent submitted settlement proof",`The agent submitted transfer evidence for ${o.id}. Confirm bank credit before preparation.`,o.id);
+ recordOperationsEvent({type:"agent_merchant_settlement_evidence",entityType:"order",entityId:o.id,entityName:o.merchantSettlement.merchantName,actorRole:"agent",actorId:req.account.username,details:"Agent submitted encrypted transfer evidence."});
+ res.json({ok:true,status:"evidence_submitted",message:"Proof submitted. The merchant must confirm actual bank credit before preparation."});
+});
+app.get("/api/orders/:id/merchant-settlement/evidence",requireLogin,(req,res)=>{
+ const o=readOrders().find(x=>x.id===req.params.id);if(!o||!o.merchantSettlement?.evidenceEncrypted)return res.status(404).json({error:"Settlement evidence not found."});
+ const role=req.account.role;
+ const owns=role==="restaurant"?String(o.restaurantId)===String(req.account.restaurantId):role==="business"?String(o.businessId)===String(req.account.businessId):role==="admin"&&req.account.isSuperAdmin===true;
+ if(!owns)return res.status(403).json({error:"Only the receiving merchant or Ultimate Admin can view this evidence."});
+ try{const bytes=decryptVendorDocument(o.merchantSettlement.evidenceEncrypted);const mime=o.merchantSettlement.evidenceMimeType||"application/octet-stream";res.set("Cache-Control","no-store, private");res.set("Content-Type",mime);res.set("Content-Disposition",'inline; filename="merchant-settlement-proof"');res.send(bytes);}
+ catch{return res.status(500).json({error:"Settlement evidence could not be decrypted."});}
+});
+app.post("/api/orders/:id/merchant-settlement/confirm",requireLogin,(req,res)=>{
+ const role=req.account.role;if(!["restaurant","business"].includes(role))return res.status(403).json({error:"Only the receiving merchant can confirm this settlement."});
+ const orders=readOrders(),o=orders.find(x=>x.id===req.params.id);if(!o)return res.status(404).json({error:"Order not found."});
+ const owns=role==="restaurant"?o.merchantType==="restaurant"&&String(o.restaurantId)===String(req.account.restaurantId):o.merchantType==="business"&&String(o.businessId)===String(req.account.businessId);
+ if(!owns)return res.status(403).json({error:"This settlement belongs to another merchant."});
+ if(!o.merchantSettlement||o.merchantSettlement.status!=="evidence_submitted")return res.status(409).json({error:"No settlement proof is awaiting confirmation."});
+ const decision=String(req.body.decision||"confirmed").toLowerCase(),reason=String(req.body.reason||"").trim().slice(0,300);
+ if(!["confirmed","disputed"].includes(decision))return res.status(400).json({error:"Choose confirmed or disputed."});
+ if(decision==="disputed"&&reason.length<5)return res.status(400).json({error:"Explain why the settlement is disputed."});
+ const now=new Date().toISOString();Object.assign(o.merchantSettlement,{status:decision,confirmedAt:now,confirmedBy:req.account.username,confirmationReason:reason});
+ if(decision==="confirmed"){
+  if(!o.orderNumber)o.orderNumber=`COC-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  if(!o.deliveryCode)o.deliveryCode=createDeliveryCode();
+  o.status="Preparing";o.statusHistory=Array.isArray(o.statusHistory)?o.statusHistory:[];
+  o.statusHistory.push({status:"Preparing",at:now,by:req.account.username+" (merchant settlement confirmed)"});
+  o.paymentStatus="Paid — agent settlement confirmed by merchant";
+  notifyOrderParties(o,"Merchant settlement confirmed — preparation may begin",`The merchant confirmed settlement for ${o.id}. Preparation can now begin.`);
+ }else{
+  o.status="Settlement disputed";createNotification({role:"admin"},"Merchant settlement disputed",`Merchant disputed settlement for ${o.id}: ${reason}`,o.id);
+  createNotification({role:"agent",agentId:o.assignedAgentId},"Settlement disputed",`Merchant disputed settlement for ${o.id}: ${reason}`,o.id);
+ }
+ o.updatedAt=now;saveOrders(orders);recordOperationsEvent({type:"merchant_settlement_"+decision,entityType:"order",entityId:o.id,entityName:o.merchantSettlement.merchantName,actorRole:role,actorId:req.account.username,details:"Merchant "+decision+" agent settlement"+(reason?": "+reason:"")});
+ res.json({ok:true,status:o.merchantSettlement.status,message:decision==="confirmed"?"Settlement confirmed. Preparation may begin.":"Settlement disputed. Fulfilment remains blocked pending review."});
 });
 
 // Role-based order status updates
@@ -5375,6 +5546,8 @@ app.patch("/api/orders/:id/status", requireLogin, (req, res) => {
     if (!order) {
       return res.status(404).json({ error: "Order not found." });
     }
+    if(order.collectionModel==="assigned_agent"&&["Preparing","Ready for pickup"].includes(newStatus)&&(!order.merchantSettlement||order.merchantSettlement.status!=="confirmed"))return res.status(409).json({error:"The agent must settle the merchant and the merchant must confirm receipt before preparation."});
+    if(order.collectionModel==="assigned_agent"&&["Preparing","Ready for pickup"].includes(newStatus)&&(!order.merchantSettlement||order.merchantSettlement.status!=="confirmed"))return res.status(409).json({error:"The assigned agent must settle the merchant and the merchant must confirm receipt before preparation can begin."});
     if (order.paymentMethod === "foodback" && order.status === "Awaiting admin approval") {
       return res.status(403).json({ error: "FoodBack orders must be approved or rejected by the ultimate admin before fulfilment." });
     }
@@ -5505,6 +5678,7 @@ app.patch("/api/orders/:id/status", requireLogin, (req, res) => {
     if (order.status !== newStatus) {
       const changedAt = new Date().toISOString();
       order.status = newStatus;
+    if(newStatus==="Ready for pickup"&&order.assignedAgentId&&!order.pickupVerificationCode){order.pickupVerificationCode=createPickupVerificationCode();order.pickupCodeAttempts=0;order.pickupCodeLocked=false;order.pickupCodeVerifiedAt=null;}
       order.updatedAt = changedAt;
       order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [{ status: previousStatus, at: order.createdAt, by: "system" }];
       order.statusHistory.push({ status: newStatus, at: changedAt, by: req.account.role });

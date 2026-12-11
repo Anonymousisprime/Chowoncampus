@@ -7,7 +7,7 @@ const { Pool } = require("pg");
 
 const PROJECT_TABLES = [
   "coc_students", "coc_merchants", "coc_merchant_items",
-  "coc_delivery_agents", "coc_order_headers", "coc_merchant_orders",
+  "coc_delivery_agents", "coc_account_credentials", "coc_order_headers", "coc_merchant_orders",
   "coc_order_items", "coc_payments", "coc_delivery_assignments",
   "coc_order_status_events"
 ];
@@ -406,4 +406,4 @@ async function main() {
 if (require.main === module) {
   main().catch(error => { console.error("Relational backfill failed:", error.message); process.exitCode = 1; });
 }
-module.exports = { backfill, loadLegacySnapshot, normalizeOrderStatus, paymentStatus, minor };
+module.exports = { backfill, loadLegacySnapshot, normalizeOrderStatus, paymentStatus, minor, stableMerchantStatus };

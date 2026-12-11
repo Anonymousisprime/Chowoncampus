@@ -2577,6 +2577,7 @@ app.post("/api/orders", requireRole("student"), (req, res) => {
   }
 
   const order = {
+    collectionModel: paymentMethod === "bank_transfer" ? "assigned_agent" : null,
     id: paymentMethod === "bank_transfer" ? "PAYREQ-" + crypto.randomUUID() : `COC-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
     orderNumber: null,
     customerName: customerName.trim(),
@@ -2609,7 +2610,7 @@ app.post("/api/orders", requireRole("student"), (req, res) => {
     total: orderTotal,
     paymentMethod,
     paymentExpiresAt: paymentMethod === "bank_transfer" ? new Date(Date.now() + 5 * 60 * 1000).toISOString() : null,
-    paymentBankAccountEncrypted: paymentMethod === "bank_transfer" ? merchant.paymentAccountEncrypted : null,
+    paymentBankAccountEncrypted: null,
     status: paymentMethod === "foodback" ? "Awaiting admin approval" : "Awaiting payment",
     statusHistory: [{ status: paymentMethod === "foodback" ? "Awaiting admin approval" : "Awaiting payment", at: new Date().toISOString(), by: "system" }],
     updatedAt: new Date().toISOString(),

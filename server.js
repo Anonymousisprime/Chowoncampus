@@ -841,7 +841,8 @@ function requireRole(...roles) {
 function isVerifiedOrderPayment(order) { return String(order?.paymentStatus || "").startsWith("Paid —") || order?.paymentStatus === "Paid — demo verified"; }
 
 function publicOrder(order, includeReceipt = false) {
-  const { chatMessages, paymentEmail, deliveryCode, deliveryCodeAttempts, deliveryCodeLocked, pickupVerificationCode, pickupCodeAttempts, pickupCodeLocked, pickupCodeVerifiedAt, pickupCodeVerifiedBy, paymentReceiptEncrypted, paymentReceiptHistory, paymentReferenceHistory, paymentReceiptMimeType, paymentReceiptFileName, paymentReceiptUploadedAt, transactionReference, paymentVerification, paymentBankAccountEncrypted, merchantWhatsAppNumber, ...safeOrder } = order;
+  const { chatMessages, paymentEmail, deliveryCode, deliveryCodeAttempts, deliveryCodeLocked, pickupVerificationCode, pickupCodeAttempts, pickupCodeLocked, pickupCodeVerifiedAt, pickupCodeVerifiedBy, paymentReceiptEncrypted, paymentReceiptHistory, paymentReferenceHistory, paymentReceiptMimeType, paymentReceiptFileName, paymentReceiptUploadedAt, transactionReference, paymentVerification, paymentBankAccountEncrypted, merchantWhatsAppNumber, merchantSettlement, ...safeOrder } = order;
+  if(merchantSettlement){const {evidenceEncrypted,...safeSettlement}=merchantSettlement;safeOrder.merchantSettlement=safeSettlement;}
   if (includeReceipt && paymentReceiptEncrypted) {
     try {
       safeOrder.paymentReceiptDataUrl = "data:" + String(order.paymentReceiptMimeType || "image/jpeg") + ";base64," + decryptVendorDocument(paymentReceiptEncrypted).toString("base64");
@@ -875,6 +876,20 @@ function studentPublicOrder(order, username) {
   // A bank-transfer payment request has an internal database key, but no student-facing
   // COC order number or handover code until the merchant confirms actual bank credit.
   if (order.customerPhone === username && order.deliveryCode && !["Completed", "Cancelled"].includes(order.status) && (order.paymentMethod !== "bank_transfer" || isVerifiedOrderPayment(order))) safeOrder.deliveryCode = order.deliveryCode;
+  if(order.customerPhone===username&&order.collectionModel==="assigned_agent"){
+    safeOrder.collectionAgentName=readAgentRecords().find(a=>String(a.id)===String(order.assignedAgentId))?.name||null;
+    if(order.assignmentAcceptedAt){
+      const agent=readAgentRecords().find(a=>String(a.id)===String(order.assignedAgentId));
+      try{
+        const account=agent?.payoutAccountStatus==="approved"&&agent.payoutAccountEncrypted?JSON.parse(decryptVendorDocument(agent.payoutAccountEncrypted).toString("utf8")):null;
+        if(account?.bankName&&account?.accountName&&/^\d{10}$/.test(String(account.accountNumber||"")))safeOrder.paymentBankAccount=account;
+        else safeOrder.paymentBankAccountUnavailable=true;
+      }catch{safeOrder.paymentBankAccountUnavailable=true;}
+    }else safeOrder.paymentBankAccountUnavailable=true;
+    safeOrder.paymentReceiptSubmitted=Boolean(order.paymentReceiptEncrypted&&order.paymentVerification?.status!=="rejected");
+    safeOrder.paymentReceiptSubmittedAt=safeOrder.paymentReceiptSubmitted?(order.paymentReceiptUploadedAt||null):null;
+    return safeOrder;
+  }
   if (order.customerPhone === username && order.paymentMethod === "bank_transfer") {
     safeOrder.paymentReceiptSubmitted = Boolean(order.paymentReceiptEncrypted && order.paymentVerification?.status !== "rejected");
     safeOrder.paymentReceiptSubmittedAt = safeOrder.paymentReceiptSubmitted ? (order.paymentReceiptUploadedAt || null) : null;

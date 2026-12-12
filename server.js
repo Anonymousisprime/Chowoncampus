@@ -45,6 +45,7 @@ const storageFiles = {
   "other-businesses.json": "otherBusinesses",
   "foodback-markets.json": "foodbackMarkets",
   "foodback-inventory.json": "foodbackInventory",
+  "foodback-price-history.json": "foodbackPriceHistory",
   "foodback-tickets.json": "foodbackTickets"
 };
 
@@ -91,6 +92,7 @@ async function initializePersistentStorage() {
     ["other-businesses.json", []],
     ["foodback-markets.json", []],
     ["foodback-inventory.json", {}],
+    ["foodback-price-history.json", {}],
     ["foodback-tickets.json", []]
   ];
   if (!storagePool) {
@@ -1637,6 +1639,20 @@ app.put("/api/restaurant/menu", requireRole("restaurant"), (req, res) => {
     const restaurant = restaurants.find(item => item.id === req.account.restaurantId);
     if (!restaurant) return res.status(404).json({ error: "Restaurant account not found." });
     const previousItems = Array.isArray(restaurant.items) ? restaurant.items : [];
+    // Preserve an auditable price timeline for FoodBack Exchange markets.
+    const priceHistoryFile = path.join(__dirname, "foodback-price-history.json");
+    const priceHistory = readStoredJson(priceHistoryFile, {});
+    const priceRecordedAt = new Date().toISOString();
+    for (const item of items) {
+      const previous = previousItems.find(old => old.id === item.id);
+      if (!previous || Number(previous.price) !== Number(item.price)) {
+        const key = restaurant.id + ":" + item.id;
+        priceHistory[key] = Array.isArray(priceHistory[key]) ? priceHistory[key] : [];
+        priceHistory[key].push({ id: crypto.randomUUID(), restaurantId: restaurant.id, itemId: item.id, itemName: item.name, price: item.price, recordedAt: priceRecordedAt, source: "restaurant_menu_update", actor: req.account.username });
+        priceHistory[key] = priceHistory[key].slice(-1000);
+      }
+    }
+    saveStoredJson(priceHistoryFile, priceHistory);
     for (const item of items) {
       const previous = previousItems.find(old => old.id === item.id);
       if (previous && (previous.available !== false) !== (item.available !== false)) recordOperationsEvent({ type: item.available === false ? "food_unavailable" : "food_available", entityType: "restaurant", entityId: restaurant.id, entityName: restaurant.name, itemId: item.id, itemName: item.name, actorRole: "restaurant", actorId: req.account.username, details: item.name + (item.available === false ? " marked unavailable." : " marked available.") });
@@ -6004,7 +6020,17 @@ app.use((req, res, next) => {
     if (marketType === "price_direction" && (!Number.isFinite(Number(item.price)) || Number(item.price) <= 0)) return res.status(400).json({ error: "This menu item has no valid current price to use as a baseline." });
     if (["price_above","price_below"].includes(marketType) && (!Number.isFinite(targetPrice) || targetPrice <= 0)) return res.status(400).json({ error: "Enter a valid target price for this market." });
     if (!Number.isFinite(deadline) || deadline <= Date.now()) return res.status(400).json({ error: "The market deadline must be in the future." });
-    const market = { id: "FBXM-" + crypto.randomUUID(), question, marketType, targetPrice, baselinePrice: marketType === "price_direction" ? Number(item.price) : null, baselineCapturedAt: new Date().toISOString(), restaurantId, restaurantName: restaurant.name, itemId, itemName: item.name, deadline: new Date(deadline).toISOString(), status: "open", createdAt: new Date().toISOString(), createdBy: req.account.username, outcome: null, settledAt: null, inventoryEventId: null, practiceOnly: true };
+    const baselineCapturedAt = new Date().toISOString();
+    const priceHistoryFile = path.join(__dirname, "foodback-price-history.json");
+    const priceHistory = readStoredJson(priceHistoryFile, {});
+    const priceKey = restaurantId + ":" + itemId;
+    priceHistory[priceKey] = Array.isArray(priceHistory[priceKey]) ? priceHistory[priceKey] : [];
+    if (!priceHistory[priceKey].length || Number(priceHistory[priceKey][priceHistory[priceKey].length - 1].price) !== Number(item.price)) {
+      priceHistory[priceKey].push({ id: crypto.randomUUID(), restaurantId, itemId, itemName: item.name, price: Number(item.price), recordedAt: baselineCapturedAt, source: "market_baseline", actor: req.account.username });
+      priceHistory[priceKey] = priceHistory[priceKey].slice(-1000);
+      saveStoredJson(priceHistoryFile, priceHistory);
+    }
+    const market = { id: "FBXM-" + crypto.randomUUID(), question, marketType, targetPrice, baselinePrice: ["price_direction","price_above","price_below"].includes(marketType) ? Number(item.price) : null, baselineCapturedAt, restaurantId, restaurantName: restaurant.name, itemId, itemName: item.name, deadline: new Date(deadline).toISOString(), status: "open", createdAt: baselineCapturedAt, createdBy: req.account.username, outcome: null, settledAt: null, inventoryEventId: null, practiceOnly: true };
     const markets = readFbxMarkets(); markets.unshift(market); saveFbxMarkets(markets.slice(0,2000));
     res.status(201).json({ market });
   });

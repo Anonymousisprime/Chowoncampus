@@ -1969,7 +1969,7 @@ async function loadDashboard(automatic = false) {
           <div class="order-actions" style="display:flex;gap:10px;flex-wrap:wrap">
             <button type="button" class="secondary-button" data-admin-jump="adminStudentAccounts">Manage students · Ban / Unban</button>
             <button type="button" class="secondary-button" data-admin-jump="adminRestaurantPartners">View / delete restaurants</button>
-            ${account.isSuperAdmin ? "<a class=\"secondary-button\" href=\"/foodback-exchange.html\" style=\"display:inline-flex;align-items:center;text-decoration:none\">📊 FoodBack Exchange · Stock &amp; price records</a>" : ""}
+            <a class="secondary-button" href="/foodback-exchange.html" style="display:inline-flex;align-items:center;text-decoration:none">📊 FoodBack Exchange · Stock &amp; price records</a>
             ${account.isSuperAdmin ? "<a class=\"primary-button\" href=\"/superadmin-ads.html\" style=\"text-decoration:none;display:inline-flex;align-items:center\">📣 Post / Manage Advertisements</a>" : ""}
           </div>
         </section>

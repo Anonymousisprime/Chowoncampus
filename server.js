@@ -42,7 +42,10 @@ const storageFiles = {
   "merchant-fee-ledger-meta.json": "merchantFeeLedgerMeta",
   "campus-ads.json": "campusAds",
   "academy-data.json": "academyData",
-  "other-businesses.json": "otherBusinesses"
+  "other-businesses.json": "otherBusinesses",
+  "foodback-markets.json": "foodbackMarkets",
+  "foodback-inventory.json": "foodbackInventory",
+  "foodback-tickets.json": "foodbackTickets"
 };
 
 function readLocalJson(filename, fallback) {
@@ -85,7 +88,10 @@ async function initializePersistentStorage() {
     ["merchant-fee-ledger-meta.json", { headHash: "0000000000000000000000000000000000000000000000000000000000000000", recordCount: 0 }],
     ["campus-ads.json", []],
     ["academy-data.json", { version: 1, lessons: [], faqs: [], quizzes: {}, progress: [], quizResults: [] }],
-    ["other-businesses.json", []]
+    ["other-businesses.json", []],
+    ["foodback-markets.json", []],
+    ["foodback-inventory.json", {}],
+    ["foodback-tickets.json", []]
   ];
   if (!storagePool) {
     for (const [filename, fallback] of definitions) {
@@ -5957,7 +5963,93 @@ app.use((req, res, next) => {
   next();
 });
 
-// Unknown API routes
+
+  // FoodBack Exchange foundation. This is a practice-only feature: credits have
+  // no cash value, cannot be purchased, transferred, or redeemed for money.
+  const FBX_MARKETS_FILE = path.join(__dirname, "foodback-markets.json");
+  const FBX_INVENTORY_FILE = path.join(__dirname, "foodback-inventory.json");
+  const FBX_TICKETS_FILE = path.join(__dirname, "foodback-tickets.json");
+  const readFbxMarkets = () => readStoredJson(FBX_MARKETS_FILE, []);
+  const saveFbxMarkets = value => saveStoredJson(FBX_MARKETS_FILE, value);
+  const readFbxInventory = () => readStoredJson(FBX_INVENTORY_FILE, {});
+  const saveFbxInventory = value => saveStoredJson(FBX_INVENTORY_FILE, value);
+  const readFbxTickets = () => readStoredJson(FBX_TICKETS_FILE, []);
+  const saveFbxTickets = value => saveStoredJson(FBX_TICKETS_FILE, value);
+  const requireUltimateAdmin = (req, res, next) => {
+    if (!req.account || req.account.role !== "admin" || !req.account.isSuperAdmin) {
+      return res.status(403).json({ error: "Only the Ultimate Admin can manage FoodBack Exchange." });
+    }
+    next();
+  };
+  const fbxTicketId = () => "FBX-" + new Date().toISOString().slice(0,10).replace(/-/g,"") + "-" + crypto.randomBytes(3).toString("hex").toUpperCase();
+  app.get("/api/foodback-exchange", requireLogin, (req, res) => {
+    const markets = readFbxMarkets().filter(m => m.status !== "draft" || req.account.isSuperAdmin);
+    const tickets = readFbxTickets().filter(t => req.account.isSuperAdmin || t.createdBy === req.account.username);
+    res.set("Cache-Control", "no-store");
+    res.json({ markets, tickets: tickets.slice(0,50), practiceOnly: true, note: "Practice-only credits have no cash value and cannot be purchased, transferred, or redeemed." });
+  });
+  app.post("/api/superadmin/foodback-exchange/markets", requireRole("admin"), requireUltimateAdmin, (req, res) => {
+    const question = String(req.body.question || "").trim();
+    const restaurantId = String(req.body.restaurantId || "").trim();
+    const itemId = String(req.body.itemId || "").trim();
+    const deadline = Date.parse(req.body.deadline || "");
+    const restaurant = restaurants.find(r => r.id === restaurantId);
+    const item = restaurant?.items?.find(i => i.id === itemId);
+    if (question.length < 12 || question.length > 240) return res.status(400).json({ error: "Enter a market question between 12 and 240 characters." });
+    if (!restaurant || !item) return res.status(400).json({ error: "Choose a valid restaurant and menu item." });
+    if (!Number.isFinite(deadline) || deadline <= Date.now()) return res.status(400).json({ error: "The market deadline must be in the future." });
+    const market = { id: "FBXM-" + crypto.randomUUID(), question, restaurantId, restaurantName: restaurant.name, itemId, itemName: item.name, deadline: new Date(deadline).toISOString(), status: "open", createdAt: new Date().toISOString(), createdBy: req.account.username, outcome: null, settledAt: null, inventoryEventId: null, practiceOnly: true };
+    const markets = readFbxMarkets(); markets.unshift(market); saveFbxMarkets(markets.slice(0,2000));
+    res.status(201).json({ market });
+  });
+  app.patch("/api/superadmin/foodback-exchange/markets/:id", requireRole("admin"), requireUltimateAdmin, (req, res) => {
+    const markets = readFbxMarkets(); const market = markets.find(m => m.id === req.params.id);
+    if (!market) return res.status(404).json({ error: "Market not found." });
+    if (market.status === "settled") return res.status(409).json({ error: "Settled markets cannot be edited." });
+    if (req.body.status === "cancelled") { market.status = "cancelled"; market.cancelledAt = new Date().toISOString(); market.cancelledBy = req.account.username; }
+    else if (req.body.status === "paused" && market.status === "open") { market.status = "paused"; market.pausedAt = new Date().toISOString(); }
+    else if (req.body.status === "open" && ["paused","draft"].includes(market.status) && Date.parse(market.deadline) > Date.now()) market.status = "open";
+    else return res.status(400).json({ error: "Unsupported market status change." });
+    saveFbxMarkets(markets); res.json({ market });
+  });
+  app.get("/api/superadmin/foodback-exchange/inventory", requireRole("admin"), requireUltimateAdmin, (req, res) => {
+    res.json({ inventory: readFbxInventory(), restaurants: restaurants.map(r => ({ id:r.id, name:r.name, items:(r.items||[]).map(i=>({id:i.id,name:i.name,available:i.available!==false})) })) });
+  });
+  app.post("/api/superadmin/foodback-exchange/inventory", requireRole("admin"), requireUltimateAdmin, (req, res) => {
+    const restaurantId = String(req.body.restaurantId || "").trim(), itemId = String(req.body.itemId || "").trim();
+    const quantity = Number(req.body.quantity), restaurant = restaurants.find(r=>r.id===restaurantId), item = restaurant?.items?.find(i=>i.id===itemId);
+    if (!item || !Number.isSafeInteger(quantity) || quantity < 0 || quantity > 10000) return res.status(400).json({ error: "Choose a valid menu item and enter a stock quantity from 0 to 10,000." });
+    const inventory = readFbxInventory(), key = restaurantId + ":" + itemId, previous = inventory[key] || { events: [] };
+    const event = { id: crypto.randomUUID(), quantity, occurredAt: new Date().toISOString(), actor: req.account.username, source: "ultimate_admin_adjustment" };
+    previous.quantity = quantity; previous.updatedAt = event.occurredAt; previous.events = [event, ...(previous.events||[])].slice(0,500);
+    inventory[key] = previous; saveFbxInventory(inventory);
+    res.json({ inventory: previous, warning: "This is an admin-recorded stock adjustment. Automatic order-based deductions must be enabled before using this inventory as a settlement source." });
+  });
+  app.post("/api/foodback-exchange/tickets", requireLogin, (req, res) => {
+    const subject = String(req.body.subject || "").trim(), message = String(req.body.message || "").trim();
+    const marketId = String(req.body.marketId || "").trim();
+    if (subject.length < 5 || subject.length > 120 || message.length < 15 || message.length > 3000) return res.status(400).json({ error: "Enter a subject (5–120 characters) and details (15–3,000 characters)." });
+    const ticket = { id: fbxTicketId(), createdBy: req.account.username, role: req.account.role, subject, message, marketId: marketId || null, status: "open", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages: [] };
+    const tickets = readFbxTickets(); tickets.unshift(ticket); saveFbxTickets(tickets.slice(0,5000));
+    createNotification({ role: "admin" }, "FoodBack Exchange support ticket", ticket.id + ": " + subject);
+    res.status(201).json({ ticket });
+  });
+  app.post("/api/foodback-exchange/tickets/:id/reply", requireLogin, (req, res) => {
+    const message = String(req.body.message || "").trim(); if (message.length < 2 || message.length > 3000) return res.status(400).json({ error: "Enter a reply between 2 and 3,000 characters." });
+    const tickets = readFbxTickets(), ticket = tickets.find(t=>t.id===req.params.id);
+    if (!ticket) return res.status(404).json({ error: "Ticket not found." });
+    if (!req.account.isSuperAdmin && ticket.createdBy !== req.account.username) return res.status(403).json({ error: "You cannot access this ticket." });
+    ticket.messages = Array.isArray(ticket.messages) ? ticket.messages : [];
+    ticket.messages.push({ id: crypto.randomUUID(), sender: req.account.username, role: req.account.role, message, sentAt: new Date().toISOString() });
+    ticket.updatedAt = new Date().toISOString();
+    if (req.account.isSuperAdmin && ["resolved","closed"].includes(req.body.status)) ticket.status = req.body.status;
+    saveFbxTickets(tickets); res.json({ ticket });
+  });
+  app.get("/api/superadmin/foodback-exchange/tickets", requireRole("admin"), requireUltimateAdmin, (req, res) => {
+    res.json({ tickets: readFbxTickets() });
+  });
+
+  // Unknown API routes
 app.use("/api", (req, res) => {
   res.status(404).json({ error: "API endpoint not found." });
 });

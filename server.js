@@ -5999,10 +5999,28 @@ app.use((req, res, next) => {
   };
   const fbxTicketId = () => "FBX-" + new Date().toISOString().slice(0,10).replace(/-/g,"") + "-" + crypto.randomBytes(3).toString("hex").toUpperCase();
   app.get("/api/foodback-exchange", requireLogin, (req, res) => {
-    const markets = readFbxMarkets().filter(m => m.status !== "draft" || req.account.isSuperAdmin);
+    const markets = readFbxMarkets();
+    const priceHistory = readStoredJson(path.join(__dirname, "foodback-price-history.json"), {});
+    let marketsChanged = false;
+    for (const market of markets) {
+      if (market.status !== "open" || !["price_direction","price_above","price_below"].includes(market.marketType) || Date.parse(market.deadline) > Date.now()) continue;
+      const key = market.restaurantId + ":" + market.itemId;
+      const observations = (priceHistory[key] || []).filter(entry => Date.parse(entry.recordedAt) <= Date.parse(market.deadline)).sort((a,b)=>Date.parse(a.recordedAt)-Date.parse(b.recordedAt));
+      if (!observations.length) { market.status = "review_required"; market.settlementNote = "No verified price observation exists at or before the market deadline."; marketsChanged = true; continue; }
+      const finalObservation = observations[observations.length - 1];
+      const finalPrice = Number(finalObservation.price), baselinePrice = Number(market.baselinePrice);
+      if (!Number.isFinite(finalPrice) || !Number.isFinite(baselinePrice)) { market.status = "review_required"; market.settlementNote = "Price history contains an invalid value."; marketsChanged = true; continue; }
+      let outcome;
+      if (market.marketType === "price_direction") outcome = finalPrice > baselinePrice ? "rise" : finalPrice < baselinePrice ? "fall" : "unchanged";
+      else if (market.marketType === "price_above") outcome = finalPrice > Number(market.targetPrice) ? "yes" : "no";
+      else outcome = finalPrice < Number(market.targetPrice) ? "yes" : "no";
+      market.status = "settled"; market.outcome = outcome; market.finalPrice = finalPrice; market.finalPriceRecordedAt = finalObservation.recordedAt; market.settledAt = new Date().toISOString(); market.settlementSource = "verified_restaurant_menu_price_history"; marketsChanged = true;
+    }
+    if (marketsChanged) saveFbxMarkets(markets);
+    const visibleMarkets = markets.filter(m => m.status !== "draft" || req.account.isSuperAdmin);
     const tickets = readFbxTickets().filter(t => req.account.isSuperAdmin || t.createdBy === req.account.username);
     res.set("Cache-Control", "no-store");
-    res.json({ markets, tickets: tickets.slice(0,50), isUltimateAdmin: Boolean(req.account.isSuperAdmin), practiceOnly: true, note: "Practice-only credits have no cash value and cannot be purchased, transferred, or redeemed." });
+    res.json({ markets: visibleMarkets, tickets: tickets.slice(0,50), isUltimateAdmin: Boolean(req.account.isSuperAdmin), practiceOnly: true, note: "Practice-only credits have no cash value and cannot be purchased, transferred, or redeemed." });
   });
   app.post("/api/superadmin/foodback-exchange/markets", requireRole("admin"), requireUltimateAdmin, (req, res) => {
     const question = String(req.body.question || "").trim();

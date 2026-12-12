@@ -6039,9 +6039,17 @@ app.use((req, res, next) => {
   function settleExpiredPriceMarkets() {
     const markets = readFbxMarkets();
     const priceHistory = readStoredJson(path.join(__dirname, "foodback-price-history.json"), {});
+    const inventory = readFbxInventory();
     let changed = false;
     for (const market of markets) {
-      if (market.status !== "open" || !["price_direction","price_above","price_below"].includes(market.marketType) || Date.parse(market.deadline) > Date.now()) continue;
+      if (market.status !== "open" || Date.parse(market.deadline) > Date.now()) continue;
+      if (market.marketType === "inventory_sellout") {
+        const record = inventory[market.restaurantId + ":" + market.itemId];
+        if (!record || !Number.isSafeInteger(market.baselineQuantity)) { market.status = "review_required"; market.settlementNote = "A verified opening stock count is missing."; changed = true; continue; }
+        const soldOut = (record.events || []).filter(event => event.type === "stock_sold_out" && Date.parse(event.occurredAt) >= Date.parse(market.baselineCapturedAt) && Date.parse(event.occurredAt) <= Date.parse(market.deadline)).sort((a,b)=>Date.parse(a.occurredAt)-Date.parse(b.occurredAt))[0];
+        market.status = "settled"; market.outcome = soldOut ? "yes" : "no"; market.stockSoldOutAt = soldOut?.occurredAt || null; market.settledAt = new Date().toISOString(); market.settlementSource = "verified_order_inventory_ledger"; changed = true; continue;
+      }
+      if (!["price_direction","price_above","price_below"].includes(market.marketType)) continue;
       const key = market.restaurantId + ":" + market.itemId;
       const observations = (priceHistory[key] || []).filter(entry => Date.parse(entry.recordedAt) <= Date.parse(market.deadline)).sort((a,b)=>Date.parse(a.recordedAt)-Date.parse(b.recordedAt));
       if (!observations.length) { market.status = "review_required"; market.settlementNote = "No verified price observation exists at or before the market deadline."; changed = true; continue; }
@@ -6080,7 +6088,7 @@ app.use((req, res, next) => {
     const itemId = String(req.body.itemId || "").trim();
     const deadline = Date.parse(req.body.deadline || "");
     const marketType = String(req.body.marketType || "binary");
-    const allowedTypes = ["binary", "price_direction", "price_above", "price_below"];
+    const allowedTypes = ["binary", "inventory_sellout", "price_direction", "price_above", "price_below"];
     const targetPrice = req.body.targetPrice === undefined || req.body.targetPrice === "" ? null : Number(req.body.targetPrice);
     const restaurant = restaurants.find(r => r.id === restaurantId);
     const item = restaurant?.items?.find(i => i.id === itemId);
@@ -6088,6 +6096,8 @@ app.use((req, res, next) => {
     if (!restaurant || !item) return res.status(400).json({ error: "Choose a valid restaurant and menu item." });
     if (!allowedTypes.includes(marketType)) return res.status(400).json({ error: "Choose a supported market type." });
     if (marketType === "price_direction" && (!Number.isFinite(Number(item.price)) || Number(item.price) <= 0)) return res.status(400).json({ error: "This menu item has no valid current price to use as a baseline." });
+    const openingInventory = readFbxInventory()[restaurantId + ":" + itemId];
+    if (marketType === "inventory_sellout" && (!openingInventory || !Number.isSafeInteger(openingInventory.quantity) || openingInventory.quantity <= 0)) return res.status(400).json({ error: "Record a positive opening stock quantity before creating a sell-out market." });
     if (["price_above","price_below"].includes(marketType) && (!Number.isFinite(targetPrice) || targetPrice <= 0)) return res.status(400).json({ error: "Enter a valid target price for this market." });
     if (!Number.isFinite(deadline) || deadline <= Date.now()) return res.status(400).json({ error: "The market deadline must be in the future." });
     const baselineCapturedAt = new Date().toISOString();
@@ -6100,7 +6110,7 @@ app.use((req, res, next) => {
       priceHistory[priceKey] = priceHistory[priceKey].slice(-1000);
       saveStoredJson(priceHistoryFile, priceHistory);
     }
-    const market = { id: "FBXM-" + crypto.randomUUID(), question, marketType, targetPrice, baselinePrice: ["price_direction","price_above","price_below"].includes(marketType) ? Number(item.price) : null, baselineCapturedAt, restaurantId, restaurantName: restaurant.name, itemId, itemName: item.name, deadline: new Date(deadline).toISOString(), status: "open", createdAt: baselineCapturedAt, createdBy: req.account.username, outcome: null, settledAt: null, inventoryEventId: null, practiceOnly: true };
+    const market = { id: "FBXM-" + crypto.randomUUID(), question, marketType, targetPrice, baselinePrice: ["price_direction","price_above","price_below"].includes(marketType) ? Number(item.price) : null, baselineQuantity: marketType === "inventory_sellout" ? openingInventory.quantity : null, baselineCapturedAt, restaurantId, restaurantName: restaurant.name, itemId, itemName: item.name, deadline: new Date(deadline).toISOString(), status: "open", createdAt: baselineCapturedAt, createdBy: req.account.username, outcome: null, settledAt: null, inventoryEventId: null, practiceOnly: true };
     const markets = readFbxMarkets(); markets.unshift(market); saveFbxMarkets(markets.slice(0,2000));
     res.status(201).json({ market });
   });
@@ -6122,8 +6132,10 @@ app.use((req, res, next) => {
     const quantity = Number(req.body.quantity), restaurant = restaurants.find(r=>r.id===restaurantId), item = restaurant?.items?.find(i=>i.id===itemId);
     if (!item || !Number.isSafeInteger(quantity) || quantity < 0 || quantity > 10000) return res.status(400).json({ error: "Choose a valid menu item and enter a stock quantity from 0 to 10,000." });
     const inventory = readFbxInventory(), key = restaurantId + ":" + itemId, previous = inventory[key] || { events: [] };
-    const event = { id: crypto.randomUUID(), quantity, occurredAt: new Date().toISOString(), actor: req.account.username, source: "ultimate_admin_adjustment" };
+    const priorQuantity = Number.isSafeInteger(previous.quantity) ? previous.quantity : null;
+    const event = { id: crypto.randomUUID(), type: "stock_adjustment", quantity, quantityBefore: priorQuantity, occurredAt: new Date().toISOString(), actor: req.account.username, source: "ultimate_admin_adjustment" };
     previous.quantity = quantity; previous.updatedAt = event.occurredAt; previous.events = [event, ...(previous.events||[])].slice(0,500);
+    if (quantity === 0 && priorQuantity !== null && priorQuantity > 0) previous.events.unshift({ id: crypto.randomUUID(), type: "stock_sold_out", quantityBefore: priorQuantity, quantityAfter: 0, occurredAt: event.occurredAt, recordedAt: event.occurredAt, actor: req.account.username, source: "ultimate_admin_adjustment" });
     inventory[key] = previous; saveFbxInventory(inventory);
     res.json({ inventory: previous, warning: "This is an admin-recorded stock adjustment. Automatic order-based deductions must be enabled before using this inventory as a settlement source." });
   });

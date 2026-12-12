@@ -2720,6 +2720,7 @@ app.post("/api/orders/:id/bank-transfer/verify", requireLogin, (req, res) => {
   }
   order.updatedAt = now;
   saveOrders(orders);
+  if (decision === "received") applyFoodBackExchangeOrderInventory(order);
   recordOperationsEvent({ type: "bank_transfer_" + decision, entityType: "order", entityId: order.id, entityName: order.restaurantName, actorRole: role, actorId: req.account.username, details: "Merchant payment decision: " + decision + (reason ? ". " + reason : ".") });
   res.setHeader("Cache-Control", "no-store, private");
   return res.json({ ok: true, order: publicOrder(order, true), message: decision === "received" ? "Payment confirmed. The order is now available for fulfilment." : decision === "not_received" ? "Payment rejected. The student has been notified and may submit a new transfer receipt." : "Payment flagged for admin investigation. The order remains blocked from fulfilment." });
@@ -2762,6 +2763,7 @@ app.post("/api/superadmin/orders/:id/bank-transfer/override", requireSuperAdmin,
   }
   order.updatedAt = now;
   saveOrders(orders);
+  if (decision === "received") applyFoodBackExchangeOrderInventory(order);
   recordOperationsEvent({ type: "bank_transfer_admin_override", entityType: "order", entityId: order.id, entityName: order.restaurantName, actorRole: "ultimate_admin", actorId: req.account.username, details: "Admin override: " + decision + ". Reason: " + reason });
   return res.json({ ok: true, message: "Admin override recorded with an audit reason." });
 });
@@ -3158,6 +3160,7 @@ app.post("/api/superadmin/foodback-orders/:id/review", requireSuperAdmin, (req, 
     order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
     order.statusHistory.push({ status: "Confirmed", at: now, by: req.account.username + " (FoodBack approval)" });
     saveOrders(orders);
+    applyFoodBackExchangeOrderInventory(order);
     notifyOrderParties(order, "FoodBack order approved", "Your FoodBack payment was approved. The restaurant can now prepare your order.");
     return res.json({ ok: true, message: "FoodBack order approved and sent to the restaurant." });
   }
@@ -5989,6 +5992,48 @@ app.use((req, res, next) => {
   const saveFbxMarkets = value => saveStoredJson(FBX_MARKETS_FILE, value);
   const readFbxInventory = () => readStoredJson(FBX_INVENTORY_FILE, {});
   const saveFbxInventory = value => saveStoredJson(FBX_INVENTORY_FILE, value);
+  function applyFoodBackExchangeOrderInventory(order) {
+    if (!order || order.merchantType === "business" || !order.restaurantId || !Array.isArray(order.items)) return;
+    const paid = isVerifiedOrderPayment(order);
+    const cancelled = order.status === "Cancelled";
+    if (!paid && !cancelled) return;
+    const inventory = readFbxInventory();
+    let changed = false;
+    const eventTime = order.paidAt || order.updatedAt || order.createdAt || new Date().toISOString();
+    for (const line of order.items) {
+      const itemId = String(line.id || line.itemId || "").trim();
+      const quantity = Number(line.quantity);
+      if (!itemId || !Number.isSafeInteger(quantity) || quantity < 1) continue;
+      const key = String(order.restaurantId) + ":" + itemId;
+      const record = inventory[key] || { quantity: null, events: [], processedOrderIds: [] };
+      record.events = Array.isArray(record.events) ? record.events : [];
+      record.processedOrderIds = Array.isArray(record.processedOrderIds) ? record.processedOrderIds : [];
+      const alreadyApplied = record.processedOrderIds.includes(String(order.id));
+      const reversal = record.events.some(event => event.orderId === order.id && event.type === "order_cancellation_reversal");
+      if (paid && !cancelled && !alreadyApplied) {
+        const knownBefore = Number.isSafeInteger(record.quantity) ? record.quantity : null;
+        const after = knownBefore === null ? null : Math.max(0, knownBefore - quantity);
+        record.events.unshift({ id: crypto.randomUUID(), type: "confirmed_order_deduction", orderId: order.id, restaurantId: order.restaurantId, itemId, itemName: String(line.name || line.itemName || "Menu item"), quantity: -quantity, quantityBefore: knownBefore, quantityAfter: after, occurredAt: eventTime, recordedAt: new Date().toISOString(), source: "verified_paid_order" });
+        record.processedOrderIds.push(String(order.id));
+        record.processedOrderIds = record.processedOrderIds.slice(-5000);
+        if (knownBefore !== null) record.quantity = after;
+        if (knownBefore !== null && after === 0) record.events.unshift({ id: crypto.randomUUID(), type: "stock_sold_out", orderId: order.id, restaurantId: order.restaurantId, itemId, itemName: String(line.name || line.itemName || "Menu item"), quantityBefore: knownBefore, quantityAfter: 0, occurredAt: eventTime, recordedAt: new Date().toISOString(), source: "verified_paid_order" });
+        changed = true;
+      } else if (cancelled && alreadyApplied && !reversal) {
+        const original = record.events.find(event => event.orderId === order.id && event.type === "confirmed_order_deduction");
+        if (original && Number.isSafeInteger(record.quantity)) record.quantity += quantity;
+        record.events.unshift({ id: crypto.randomUUID(), type: "order_cancellation_reversal", orderId: order.id, restaurantId: order.restaurantId, itemId, itemName: String(line.name || line.itemName || "Menu item"), quantity, quantityAfter: Number.isSafeInteger(record.quantity) ? record.quantity : null, occurredAt: new Date().toISOString(), recordedAt: new Date().toISOString(), source: "cancelled_order" });
+        changed = true;
+      }
+      if (changed) inventory[key] = record;
+    }
+    if (changed) saveFbxInventory(inventory);
+  }
+  function reconcileFoodBackExchangeInventory() {
+    for (const order of readOrders()) applyFoodBackExchangeOrderInventory(order);
+  }
+  const fbxInventoryTimer = setInterval(reconcileFoodBackExchangeInventory, 30000);
+  if (typeof fbxInventoryTimer.unref === "function") fbxInventoryTimer.unref();
   const readFbxTickets = () => readStoredJson(FBX_TICKETS_FILE, []);
   const saveFbxTickets = value => saveStoredJson(FBX_TICKETS_FILE, value);
   function settleExpiredPriceMarkets() {

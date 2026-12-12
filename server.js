@@ -6002,8 +6002,8 @@ app.use((req, res, next) => {
     const eventTime = order.paidAt || order.updatedAt || order.createdAt || new Date().toISOString();
     for (const line of order.items) {
       const itemId = String(line.id || line.itemId || "").trim();
-      const quantity = Number(line.quantity);
-      if (!itemId || !Number.isSafeInteger(quantity) || quantity < 1) continue;
+      const quantity = Number(line.qty !== undefined ? line.qty : line.quantity);
+      if (!itemId || itemId === "takeaway-packaging" || !Number.isSafeInteger(quantity) || quantity < 1) continue;
       const key = String(order.restaurantId) + ":" + itemId;
       const record = inventory[key] || { quantity: null, events: [], processedOrderIds: [] };
       record.events = Array.isArray(record.events) ? record.events : [];

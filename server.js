@@ -6137,7 +6137,7 @@ app.use((req, res, next) => {
     previous.quantity = quantity; previous.updatedAt = event.occurredAt; previous.events = [event, ...(previous.events||[])].slice(0,500);
     if (quantity === 0 && priorQuantity !== null && priorQuantity > 0) previous.events.unshift({ id: crypto.randomUUID(), type: "stock_sold_out", quantityBefore: priorQuantity, quantityAfter: 0, occurredAt: event.occurredAt, recordedAt: event.occurredAt, actor: req.account.username, source: "ultimate_admin_adjustment" });
     inventory[key] = previous; saveFbxInventory(inventory);
-    res.json({ inventory: previous, warning: "This is an admin-recorded stock adjustment. Automatic order-based deductions must be enabled before using this inventory as a settlement source." });
+    res.json({ inventory: previous, warning: "This is an admin-recorded stock adjustment. Verified paid restaurant orders now deduct tracked stock automatically. Stock counts not yet recorded remain unknown and are not guessed." });
   });
   app.post("/api/foodback-exchange/tickets", requireLogin, (req, res) => {
     const subject = String(req.body.subject || "").trim(), message = String(req.body.message || "").trim();

@@ -1969,6 +1969,7 @@ async function loadDashboard(automatic = false) {
           <div class="order-actions" style="display:flex;gap:10px;flex-wrap:wrap">
             <button type="button" class="secondary-button" data-admin-jump="adminStudentAccounts">Manage students · Ban / Unban</button>
             <button type="button" class="secondary-button" data-admin-jump="adminRestaurantPartners">View / delete restaurants</button>
+            ${account.isSuperAdmin ? "<a class=\"secondary-button\" href=\"/foodback-exchange.html\" style=\"display:inline-flex;align-items:center;text-decoration:none\">📊 FoodBack Exchange · Stock &amp; price records</a>" : ""}
             ${account.isSuperAdmin ? "<a class=\"primary-button\" href=\"/superadmin-ads.html\" style=\"text-decoration:none;display:inline-flex;align-items:center\">📣 Post / Manage Advertisements</a>" : ""}
           </div>
         </section>
@@ -2274,7 +2275,7 @@ async function loadDashboard(automatic = false) {
       $("#dashboardContent").innerHTML = `
         <div class="restaurant-welcome">
           <div><span class="eyebrow">STUDENT WORKSPACE</span> <span class="student-community-count" id="studentCommunityTotal">Loading users…</span><h2>Welcome, ${escapeHtml(account.name)}!</h2><p>Track your current orders here. Completed orders remain visible briefly for feedback, then move out of your dashboard. Past orders are available to admins only.</p></div>
-          <div class="student-dashboard-actions"><a class="secondary-button" href="/restaurants.html" style="display:inline-flex;align-items:center;text-decoration:none">🍽️ Browse food</a><button class="secondary-button" type="button" data-show-password-form>🔐 Change password</button></div>
+          <div class="student-dashboard-actions"><a class="secondary-button" href="/restaurants.html" style="display:inline-flex;align-items:center;text-decoration:none">🍽️ Browse food</a><a class="secondary-button" href="/foodback-exchange.html" style="display:inline-flex;align-items:center;text-decoration:none">📊 FoodBack Exchange</a><button class="secondary-button" type="button" data-show-password-form>🔐 Change password</button></div>
         </div>
         <section class="dashboard-order-section" id="studentRestaurantBankAccounts" aria-label="Approved restaurant bank accounts">
           <div class="dashboard-section-heading"><div><span class="eyebrow">DIRECT BANK TRANSFER</span><h2>Restaurant Bank Accounts</h2><p>Use these approved account details when paying a restaurant directly. Always transfer the exact amount shown on your order.</p></div><button class="secondary-button" type="button" id="refreshStudentBankAccounts">↻ Refresh accounts</button></div>

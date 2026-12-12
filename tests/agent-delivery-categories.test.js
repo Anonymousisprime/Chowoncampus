@@ -28,7 +28,9 @@ test("student can choose gate or room delivery and sees the room surcharge", () 
 
 test("server enforces room delivery eligibility and optional agent gender preference", () => {
   assert.match(server, /if \(order\.deliveryType === "room" && String\(agent\.agentType \|\| "leg"\)\.toLowerCase\(\) !== "leg"\) return false/);
-  assert.match(server, /agent\.gender \|\| ""\)\.toLowerCase\(\) !== order\.agentGenderPreference/);
+  assert.match(server, /const requiredRoomAgentGender = String\(order\.studentGender \|\| order\.agentGenderPreference \|\| ""\)\.toLowerCase\(\)/);
+  assert.match(server, /!\["male", "female"\]\.includes\(requiredRoomAgentGender\)/);
+  assert.match(server, /String\(agent\.gender \|\| ""\)\.toLowerCase\(\) !== requiredRoomAgentGender/);
   assert.match(server, /const roomDeliveryFee = deliveryType === "room" \? 100 : 0/);
   assert.match(server, /if \(!\["leg", "shuttle"\]\.includes\(agentType\)\)/);
 });

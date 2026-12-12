@@ -42,7 +42,11 @@ const storageFiles = {
   "merchant-fee-ledger-meta.json": "merchantFeeLedgerMeta",
   "campus-ads.json": "campusAds",
   "academy-data.json": "academyData",
-  "other-businesses.json": "otherBusinesses"
+  "other-businesses.json": "otherBusinesses",
+  "foodback-markets.json": "foodbackMarkets",
+  "foodback-inventory.json": "foodbackInventory",
+  "foodback-price-history.json": "foodbackPriceHistory",
+  "foodback-tickets.json": "foodbackTickets"
 };
 
 function readLocalJson(filename, fallback) {
@@ -85,7 +89,11 @@ async function initializePersistentStorage() {
     ["merchant-fee-ledger-meta.json", { headHash: "0000000000000000000000000000000000000000000000000000000000000000", recordCount: 0 }],
     ["campus-ads.json", []],
     ["academy-data.json", { version: 1, lessons: [], faqs: [], quizzes: {}, progress: [], quizResults: [] }],
-    ["other-businesses.json", []]
+    ["other-businesses.json", []],
+    ["foodback-markets.json", []],
+    ["foodback-inventory.json", {}],
+    ["foodback-price-history.json", {}],
+    ["foodback-tickets.json", []]
   ];
   if (!storagePool) {
     for (const [filename, fallback] of definitions) {
@@ -1631,6 +1639,20 @@ app.put("/api/restaurant/menu", requireRole("restaurant"), (req, res) => {
     const restaurant = restaurants.find(item => item.id === req.account.restaurantId);
     if (!restaurant) return res.status(404).json({ error: "Restaurant account not found." });
     const previousItems = Array.isArray(restaurant.items) ? restaurant.items : [];
+    // Preserve an auditable price timeline for FoodBack Exchange markets.
+    const priceHistoryFile = path.join(__dirname, "foodback-price-history.json");
+    const priceHistory = readStoredJson(priceHistoryFile, {});
+    const priceRecordedAt = new Date().toISOString();
+    for (const item of items) {
+      const previous = previousItems.find(old => old.id === item.id);
+      if (!previous || Number(previous.price) !== Number(item.price)) {
+        const key = restaurant.id + ":" + item.id;
+        priceHistory[key] = Array.isArray(priceHistory[key]) ? priceHistory[key] : [];
+        priceHistory[key].push({ id: crypto.randomUUID(), restaurantId: restaurant.id, itemId: item.id, itemName: item.name, price: item.price, recordedAt: priceRecordedAt, source: "restaurant_menu_update", actor: req.account.username });
+        priceHistory[key] = priceHistory[key].slice(-1000);
+      }
+    }
+    saveStoredJson(priceHistoryFile, priceHistory);
     for (const item of items) {
       const previous = previousItems.find(old => old.id === item.id);
       if (previous && (previous.available !== false) !== (item.available !== false)) recordOperationsEvent({ type: item.available === false ? "food_unavailable" : "food_available", entityType: "restaurant", entityId: restaurant.id, entityName: restaurant.name, itemId: item.id, itemName: item.name, actorRole: "restaurant", actorId: req.account.username, details: item.name + (item.available === false ? " marked unavailable." : " marked available.") });
@@ -2698,6 +2720,7 @@ app.post("/api/orders/:id/bank-transfer/verify", requireLogin, (req, res) => {
   }
   order.updatedAt = now;
   saveOrders(orders);
+  if (decision === "received") applyFoodBackExchangeOrderInventory(order);
   recordOperationsEvent({ type: "bank_transfer_" + decision, entityType: "order", entityId: order.id, entityName: order.restaurantName, actorRole: role, actorId: req.account.username, details: "Merchant payment decision: " + decision + (reason ? ". " + reason : ".") });
   res.setHeader("Cache-Control", "no-store, private");
   return res.json({ ok: true, order: publicOrder(order, true), message: decision === "received" ? "Payment confirmed. The order is now available for fulfilment." : decision === "not_received" ? "Payment rejected. The student has been notified and may submit a new transfer receipt." : "Payment flagged for admin investigation. The order remains blocked from fulfilment." });
@@ -2740,6 +2763,7 @@ app.post("/api/superadmin/orders/:id/bank-transfer/override", requireSuperAdmin,
   }
   order.updatedAt = now;
   saveOrders(orders);
+  if (decision === "received") applyFoodBackExchangeOrderInventory(order);
   recordOperationsEvent({ type: "bank_transfer_admin_override", entityType: "order", entityId: order.id, entityName: order.restaurantName, actorRole: "ultimate_admin", actorId: req.account.username, details: "Admin override: " + decision + ". Reason: " + reason });
   return res.json({ ok: true, message: "Admin override recorded with an audit reason." });
 });
@@ -3136,6 +3160,7 @@ app.post("/api/superadmin/foodback-orders/:id/review", requireSuperAdmin, (req, 
     order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
     order.statusHistory.push({ status: "Confirmed", at: now, by: req.account.username + " (FoodBack approval)" });
     saveOrders(orders);
+    applyFoodBackExchangeOrderInventory(order);
     notifyOrderParties(order, "FoodBack order approved", "Your FoodBack payment was approved. The restaurant can now prepare your order.");
     return res.json({ ok: true, message: "FoodBack order approved and sent to the restaurant." });
   }
@@ -5957,7 +5982,188 @@ app.use((req, res, next) => {
   next();
 });
 
-// Unknown API routes
+
+  // FoodBack Exchange foundation. This is a practice-only feature: credits have
+  // no cash value, cannot be purchased, transferred, or redeemed for money.
+  const FBX_MARKETS_FILE = path.join(__dirname, "foodback-markets.json");
+  const FBX_INVENTORY_FILE = path.join(__dirname, "foodback-inventory.json");
+  const FBX_TICKETS_FILE = path.join(__dirname, "foodback-tickets.json");
+  const readFbxMarkets = () => readStoredJson(FBX_MARKETS_FILE, []);
+  const saveFbxMarkets = value => saveStoredJson(FBX_MARKETS_FILE, value);
+  const readFbxInventory = () => readStoredJson(FBX_INVENTORY_FILE, {});
+  const saveFbxInventory = value => saveStoredJson(FBX_INVENTORY_FILE, value);
+  function applyFoodBackExchangeOrderInventory(order) {
+    if (!order || order.merchantType === "business" || !order.restaurantId || !Array.isArray(order.items)) return;
+    const paid = isVerifiedOrderPayment(order);
+    const cancelled = order.status === "Cancelled";
+    if (!paid && !cancelled) return;
+    const inventory = readFbxInventory();
+    let changed = false;
+    const eventTime = order.paidAt || order.updatedAt || order.createdAt || new Date().toISOString();
+    for (const line of order.items) {
+      const itemId = String(line.id || line.itemId || "").trim();
+      const quantity = Number(line.qty !== undefined ? line.qty : line.quantity);
+      if (!itemId || itemId === "takeaway-packaging" || !Number.isSafeInteger(quantity) || quantity < 1) continue;
+      const key = String(order.restaurantId) + ":" + itemId;
+      const record = inventory[key] || { quantity: null, events: [], processedOrderIds: [] };
+      record.events = Array.isArray(record.events) ? record.events : [];
+      record.processedOrderIds = Array.isArray(record.processedOrderIds) ? record.processedOrderIds : [];
+      const alreadyApplied = record.processedOrderIds.includes(String(order.id));
+      const reversal = record.events.some(event => event.orderId === order.id && event.type === "order_cancellation_reversal");
+      if (paid && !cancelled && !alreadyApplied) {
+        const knownBefore = Number.isSafeInteger(record.quantity) ? record.quantity : null;
+        const after = knownBefore === null ? null : Math.max(0, knownBefore - quantity);
+        record.events.unshift({ id: crypto.randomUUID(), type: "confirmed_order_deduction", orderId: order.id, restaurantId: order.restaurantId, itemId, itemName: String(line.name || line.itemName || "Menu item"), quantity: -quantity, quantityBefore: knownBefore, quantityAfter: after, occurredAt: eventTime, recordedAt: new Date().toISOString(), source: "verified_paid_order" });
+        record.processedOrderIds.push(String(order.id));
+        record.processedOrderIds = record.processedOrderIds.slice(-5000);
+        if (knownBefore !== null) record.quantity = after;
+        if (knownBefore !== null && after === 0) record.events.unshift({ id: crypto.randomUUID(), type: "stock_sold_out", orderId: order.id, restaurantId: order.restaurantId, itemId, itemName: String(line.name || line.itemName || "Menu item"), quantityBefore: knownBefore, quantityAfter: 0, occurredAt: eventTime, recordedAt: new Date().toISOString(), source: "verified_paid_order" });
+        changed = true;
+      } else if (cancelled && alreadyApplied && !reversal) {
+        const original = record.events.find(event => event.orderId === order.id && event.type === "confirmed_order_deduction");
+        if (original && Number.isSafeInteger(record.quantity)) record.quantity += quantity;
+        record.events.unshift({ id: crypto.randomUUID(), type: "order_cancellation_reversal", orderId: order.id, restaurantId: order.restaurantId, itemId, itemName: String(line.name || line.itemName || "Menu item"), quantity, quantityAfter: Number.isSafeInteger(record.quantity) ? record.quantity : null, occurredAt: new Date().toISOString(), recordedAt: new Date().toISOString(), source: "cancelled_order" });
+        changed = true;
+      }
+      if (changed) inventory[key] = record;
+    }
+    if (changed) saveFbxInventory(inventory);
+  }
+  function reconcileFoodBackExchangeInventory() {
+    for (const order of readOrders()) applyFoodBackExchangeOrderInventory(order);
+  }
+  const fbxInventoryTimer = setInterval(reconcileFoodBackExchangeInventory, 30000);
+  if (typeof fbxInventoryTimer.unref === "function") fbxInventoryTimer.unref();
+  const readFbxTickets = () => readStoredJson(FBX_TICKETS_FILE, []);
+  const saveFbxTickets = value => saveStoredJson(FBX_TICKETS_FILE, value);
+  function settleExpiredPriceMarkets() {
+    const markets = readFbxMarkets();
+    const priceHistory = readStoredJson(path.join(__dirname, "foodback-price-history.json"), {});
+    const inventory = readFbxInventory();
+    let changed = false;
+    for (const market of markets) {
+      if (market.status !== "open" || Date.parse(market.deadline) > Date.now()) continue;
+      if (market.marketType === "inventory_sellout") {
+        const record = inventory[market.restaurantId + ":" + market.itemId];
+        if (!record || !Number.isSafeInteger(market.baselineQuantity)) { market.status = "review_required"; market.settlementNote = "A verified opening stock count is missing."; changed = true; continue; }
+        const soldOut = (record.events || []).filter(event => event.type === "stock_sold_out" && Date.parse(event.occurredAt) >= Date.parse(market.baselineCapturedAt) && Date.parse(event.occurredAt) <= Date.parse(market.deadline)).sort((a,b)=>Date.parse(a.occurredAt)-Date.parse(b.occurredAt))[0];
+        market.status = "settled"; market.outcome = soldOut ? "yes" : "no"; market.stockSoldOutAt = soldOut?.occurredAt || null; market.settledAt = new Date().toISOString(); market.settlementSource = "verified_order_inventory_ledger"; changed = true; continue;
+      }
+      if (!["price_direction","price_above","price_below"].includes(market.marketType)) continue;
+      const key = market.restaurantId + ":" + market.itemId;
+      const observations = (priceHistory[key] || []).filter(entry => Date.parse(entry.recordedAt) <= Date.parse(market.deadline)).sort((a,b)=>Date.parse(a.recordedAt)-Date.parse(b.recordedAt));
+      if (!observations.length) { market.status = "review_required"; market.settlementNote = "No verified price observation exists at or before the market deadline."; changed = true; continue; }
+      const finalObservation = observations[observations.length - 1];
+      const finalPrice = Number(finalObservation.price), baselinePrice = Number(market.baselinePrice);
+      if (!Number.isFinite(finalPrice) || !Number.isFinite(baselinePrice)) { market.status = "review_required"; market.settlementNote = "Price history contains an invalid value."; changed = true; continue; }
+      let outcome;
+      if (market.marketType === "price_direction") outcome = finalPrice > baselinePrice ? "rise" : finalPrice < baselinePrice ? "fall" : "unchanged";
+      else if (market.marketType === "price_above") outcome = finalPrice > Number(market.targetPrice) ? "yes" : "no";
+      else outcome = finalPrice < Number(market.targetPrice) ? "yes" : "no";
+      market.status = "settled"; market.outcome = outcome; market.finalPrice = finalPrice; market.finalPriceRecordedAt = finalObservation.recordedAt; market.settledAt = new Date().toISOString(); market.settlementSource = "verified_restaurant_menu_price_history"; changed = true;
+    }
+    if (changed) saveFbxMarkets(markets);
+  }
+  const fbxSettlementTimer = setInterval(settleExpiredPriceMarkets, 30000);
+  if (typeof fbxSettlementTimer.unref === "function") fbxSettlementTimer.unref();
+  const requireUltimateAdmin = (req, res, next) => {
+    if (!req.account || req.account.role !== "admin" || !req.account.isSuperAdmin) {
+      return res.status(403).json({ error: "Only the Ultimate Admin can manage FoodBack Exchange." });
+    }
+    next();
+  };
+  const fbxTicketId = () => "FBX-" + new Date().toISOString().slice(0,10).replace(/-/g,"") + "-" + crypto.randomBytes(3).toString("hex").toUpperCase();
+  app.get("/api/foodback-exchange", requireLogin, (req, res) => {
+    settleExpiredPriceMarkets();
+    const markets = readFbxMarkets();
+
+    const visibleMarkets = markets.filter(m => m.status !== "draft" || req.account.isSuperAdmin);
+    const tickets = readFbxTickets().filter(t => req.account.isSuperAdmin || t.createdBy === req.account.username);
+    res.set("Cache-Control", "no-store");
+    res.json({ markets: visibleMarkets, tickets: tickets.slice(0,50), isUltimateAdmin: Boolean(req.account.isSuperAdmin), practiceOnly: true, note: "Practice-only credits have no cash value and cannot be purchased, transferred, or redeemed." });
+  });
+  app.post("/api/superadmin/foodback-exchange/markets", requireRole("admin"), requireUltimateAdmin, (req, res) => {
+    const question = String(req.body.question || "").trim();
+    const restaurantId = String(req.body.restaurantId || "").trim();
+    const itemId = String(req.body.itemId || "").trim();
+    const deadline = Date.parse(req.body.deadline || "");
+    const marketType = String(req.body.marketType || "binary");
+    const allowedTypes = ["binary", "inventory_sellout", "price_direction", "price_above", "price_below"];
+    const targetPrice = req.body.targetPrice === undefined || req.body.targetPrice === "" ? null : Number(req.body.targetPrice);
+    const restaurant = restaurants.find(r => r.id === restaurantId);
+    const item = restaurant?.items?.find(i => i.id === itemId);
+    if (question.length < 12 || question.length > 240) return res.status(400).json({ error: "Enter a market question between 12 and 240 characters." });
+    if (!restaurant || !item) return res.status(400).json({ error: "Choose a valid restaurant and menu item." });
+    if (!allowedTypes.includes(marketType)) return res.status(400).json({ error: "Choose a supported market type." });
+    if (marketType === "price_direction" && (!Number.isFinite(Number(item.price)) || Number(item.price) <= 0)) return res.status(400).json({ error: "This menu item has no valid current price to use as a baseline." });
+    const openingInventory = readFbxInventory()[restaurantId + ":" + itemId];
+    if (marketType === "inventory_sellout" && (!openingInventory || !Number.isSafeInteger(openingInventory.quantity) || openingInventory.quantity <= 0)) return res.status(400).json({ error: "Record a positive opening stock quantity before creating a sell-out market." });
+    if (["price_above","price_below"].includes(marketType) && (!Number.isFinite(targetPrice) || targetPrice <= 0)) return res.status(400).json({ error: "Enter a valid target price for this market." });
+    if (!Number.isFinite(deadline) || deadline <= Date.now()) return res.status(400).json({ error: "The market deadline must be in the future." });
+    const baselineCapturedAt = new Date().toISOString();
+    const priceHistoryFile = path.join(__dirname, "foodback-price-history.json");
+    const priceHistory = readStoredJson(priceHistoryFile, {});
+    const priceKey = restaurantId + ":" + itemId;
+    priceHistory[priceKey] = Array.isArray(priceHistory[priceKey]) ? priceHistory[priceKey] : [];
+    if (!priceHistory[priceKey].length || Number(priceHistory[priceKey][priceHistory[priceKey].length - 1].price) !== Number(item.price)) {
+      priceHistory[priceKey].push({ id: crypto.randomUUID(), restaurantId, itemId, itemName: item.name, price: Number(item.price), recordedAt: baselineCapturedAt, source: "market_baseline", actor: req.account.username });
+      priceHistory[priceKey] = priceHistory[priceKey].slice(-1000);
+      saveStoredJson(priceHistoryFile, priceHistory);
+    }
+    const market = { id: "FBXM-" + crypto.randomUUID(), question, marketType, targetPrice, baselinePrice: ["price_direction","price_above","price_below"].includes(marketType) ? Number(item.price) : null, baselineQuantity: marketType === "inventory_sellout" ? openingInventory.quantity : null, baselineCapturedAt, restaurantId, restaurantName: restaurant.name, itemId, itemName: item.name, deadline: new Date(deadline).toISOString(), status: "open", createdAt: baselineCapturedAt, createdBy: req.account.username, outcome: null, settledAt: null, inventoryEventId: null, practiceOnly: true };
+    const markets = readFbxMarkets(); markets.unshift(market); saveFbxMarkets(markets.slice(0,2000));
+    res.status(201).json({ market });
+  });
+  app.patch("/api/superadmin/foodback-exchange/markets/:id", requireRole("admin"), requireUltimateAdmin, (req, res) => {
+    const markets = readFbxMarkets(); const market = markets.find(m => m.id === req.params.id);
+    if (!market) return res.status(404).json({ error: "Market not found." });
+    if (market.status === "settled") return res.status(409).json({ error: "Settled markets cannot be edited." });
+    if (req.body.status === "cancelled") { market.status = "cancelled"; market.cancelledAt = new Date().toISOString(); market.cancelledBy = req.account.username; }
+    else if (req.body.status === "paused" && market.status === "open") { market.status = "paused"; market.pausedAt = new Date().toISOString(); }
+    else if (req.body.status === "open" && ["paused","draft"].includes(market.status) && Date.parse(market.deadline) > Date.now()) market.status = "open";
+    else return res.status(400).json({ error: "Unsupported market status change." });
+    saveFbxMarkets(markets); res.json({ market });
+  });
+  app.get("/api/superadmin/foodback-exchange/inventory", requireRole("admin"), requireUltimateAdmin, (req, res) => {
+    res.json({ inventory: readFbxInventory(), restaurants: restaurants.map(r => ({ id:r.id, name:r.name, items:(r.items||[]).map(i=>({id:i.id,name:i.name,available:i.available!==false})) })) });
+  });
+  app.post("/api/superadmin/foodback-exchange/inventory", requireRole("admin"), requireUltimateAdmin, (req, res) => {
+    const restaurantId = String(req.body.restaurantId || "").trim(), itemId = String(req.body.itemId || "").trim();
+    const quantity = Number(req.body.quantity), restaurant = restaurants.find(r=>r.id===restaurantId), item = restaurant?.items?.find(i=>i.id===itemId);
+    if (!item || !Number.isSafeInteger(quantity) || quantity < 0 || quantity > 10000) return res.status(400).json({ error: "Choose a valid menu item and enter a stock quantity from 0 to 10,000." });
+    const inventory = readFbxInventory(), key = restaurantId + ":" + itemId, previous = inventory[key] || { events: [] };
+    const priorQuantity = Number.isSafeInteger(previous.quantity) ? previous.quantity : null;
+    const event = { id: crypto.randomUUID(), type: "stock_adjustment", quantity, quantityBefore: priorQuantity, occurredAt: new Date().toISOString(), actor: req.account.username, source: "ultimate_admin_adjustment" };
+    previous.quantity = quantity; previous.updatedAt = event.occurredAt; previous.events = [event, ...(previous.events||[])].slice(0,500);
+    if (quantity === 0 && priorQuantity !== null && priorQuantity > 0) previous.events.unshift({ id: crypto.randomUUID(), type: "stock_sold_out", quantityBefore: priorQuantity, quantityAfter: 0, occurredAt: event.occurredAt, recordedAt: event.occurredAt, actor: req.account.username, source: "ultimate_admin_adjustment" });
+    inventory[key] = previous; saveFbxInventory(inventory);
+    res.json({ inventory: previous, warning: "This is an admin-recorded stock adjustment. Verified paid restaurant orders now deduct tracked stock automatically. Stock counts not yet recorded remain unknown and are not guessed." });
+  });
+  app.post("/api/foodback-exchange/tickets", requireLogin, (req, res) => {
+    const subject = String(req.body.subject || "").trim(), message = String(req.body.message || "").trim();
+    const marketId = String(req.body.marketId || "").trim();
+    if (subject.length < 5 || subject.length > 120 || message.length < 15 || message.length > 3000) return res.status(400).json({ error: "Enter a subject (5–120 characters) and details (15–3,000 characters)." });
+    const ticket = { id: fbxTicketId(), createdBy: req.account.username, role: req.account.role, subject, message, marketId: marketId || null, status: "open", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages: [] };
+    const tickets = readFbxTickets(); tickets.unshift(ticket); saveFbxTickets(tickets.slice(0,5000));
+    createNotification({ role: "admin" }, "FoodBack Exchange support ticket", ticket.id + ": " + subject);
+    res.status(201).json({ ticket });
+  });
+  app.post("/api/foodback-exchange/tickets/:id/reply", requireLogin, (req, res) => {
+    const message = String(req.body.message || "").trim(); if (message.length < 2 || message.length > 3000) return res.status(400).json({ error: "Enter a reply between 2 and 3,000 characters." });
+    const tickets = readFbxTickets(), ticket = tickets.find(t=>t.id===req.params.id);
+    if (!ticket) return res.status(404).json({ error: "Ticket not found." });
+    if (!req.account.isSuperAdmin && ticket.createdBy !== req.account.username) return res.status(403).json({ error: "You cannot access this ticket." });
+    ticket.messages = Array.isArray(ticket.messages) ? ticket.messages : [];
+    ticket.messages.push({ id: crypto.randomUUID(), sender: req.account.username, role: req.account.role, message, sentAt: new Date().toISOString() });
+    ticket.updatedAt = new Date().toISOString();
+    if (req.account.isSuperAdmin && ["resolved","closed"].includes(req.body.status)) ticket.status = req.body.status;
+    saveFbxTickets(tickets); res.json({ ticket });
+  });
+  app.get("/api/superadmin/foodback-exchange/tickets", requireRole("admin"), requireUltimateAdmin, (req, res) => {
+    res.json({ tickets: readFbxTickets() });
+  });
+
+  // Unknown API routes
 app.use("/api", (req, res) => {
   res.status(404).json({ error: "API endpoint not found." });
 });

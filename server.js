@@ -5986,7 +5986,7 @@ app.use((req, res, next) => {
     const markets = readFbxMarkets().filter(m => m.status !== "draft" || req.account.isSuperAdmin);
     const tickets = readFbxTickets().filter(t => req.account.isSuperAdmin || t.createdBy === req.account.username);
     res.set("Cache-Control", "no-store");
-    res.json({ markets, tickets: tickets.slice(0,50), practiceOnly: true, note: "Practice-only credits have no cash value and cannot be purchased, transferred, or redeemed." });
+    res.json({ markets, tickets: tickets.slice(0,50), isUltimateAdmin: Boolean(req.account.isSuperAdmin), practiceOnly: true, note: "Practice-only credits have no cash value and cannot be purchased, transferred, or redeemed." });
   });
   app.post("/api/superadmin/foodback-exchange/markets", requireRole("admin"), requireUltimateAdmin, (req, res) => {
     const question = String(req.body.question || "").trim();

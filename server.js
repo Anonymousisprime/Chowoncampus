@@ -6169,6 +6169,8 @@ app.use((req, res, next) => {
     const outcome = String(req.body.outcome || "").trim().toLowerCase();
     const allowed = market.marketType === "price_direction" ? ["rise","fall","unchanged"] : ["yes","no"];
     if (!allowed.includes(outcome)) return res.status(400).json({ error: "Choose a valid verified answer for this question type." });
+    const submittedFinalPrice = req.body.finalPrice === undefined || req.body.finalPrice === "" ? (market.suggestedFinalPrice ?? null) : Number(req.body.finalPrice);
+    if (submittedFinalPrice !== null && (!Number.isFinite(submittedFinalPrice) || submittedFinalPrice < 0)) return res.status(400).json({ error: "Enter a valid final price." });
     const now = new Date().toISOString();
     market.predictions = Array.isArray(market.predictions) ? market.predictions : [];
     for (const prediction of market.predictions) {
@@ -6181,8 +6183,7 @@ app.use((req, res, next) => {
     market.resultPublishedAt = now;
     market.resultPublishedBy = req.account.username;
     market.resultSource = "ultimate_admin_verified_answer";
-    market.finalPrice = req.body.finalPrice === undefined || req.body.finalPrice === "" ? (market.suggestedFinalPrice ?? null) : Number(req.body.finalPrice);
-    if (market.finalPrice !== null && (!Number.isFinite(market.finalPrice) || market.finalPrice < 0)) return res.status(400).json({ error: "Enter a valid final price." });
+    market.finalPrice = submittedFinalPrice;
     market.stockSoldOutAt = market.suggestedStockSoldOutAt || null;
     saveFbxMarkets(markets);
     res.json({ market: { id: market.id, status: market.status, outcome: market.outcome, predictionCount: market.predictions.length, correctCount: market.predictions.filter(p => p.isCorrect).length, incorrectCount: market.predictions.filter(p => p.isCorrect === false).length }, message: "Verified answer published and all submitted predictions graded." });

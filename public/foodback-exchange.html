@@ -29,4 +29,5 @@ $("#stockForm").addEventListener("submit",async e=>{e.preventDefault();const f=n
 $("#ticketForm").addEventListener("submit",async e=>{e.preventDefault();const f=new FormData(e.currentTarget);try{const d=await api("/api/foodback-exchange/tickets",{method:"POST",body:JSON.stringify({subject:f.get("subject"),marketId:f.get("marketId"),message:f.get("message")})});e.currentTarget.reset();alert("Ticket submitted. Your ticket ID is "+d.ticket.id);await load();}catch(err){alert(err.message)}});
 document.addEventListener("submit",async e=>{if(!e.target.matches(".replyForm"))return;e.preventDefault();const f=new FormData(e.target),id=e.target.dataset.id;try{await api("/api/foodback-exchange/tickets/"+encodeURIComponent(id)+"/reply",{method:"POST",body:JSON.stringify({message:f.get("message"),status:f.get("status")})});await load();}catch(err){alert(err.message)}});
 load();
+setInterval(()=>{if(!document.hidden)load()},15000);
 </script></body></html>

@@ -6043,24 +6043,42 @@ app.use((req, res, next) => {
     let changed = false;
     for (const market of markets) {
       if (market.status !== "open" || Date.parse(market.deadline) > Date.now()) continue;
+      market.status = "awaiting_result";
+      market.closedAt = new Date().toISOString();
+      market.resultReviewRequired = true;
       if (market.marketType === "inventory_sellout") {
         const record = inventory[market.restaurantId + ":" + market.itemId];
-        if (!record || !Number.isSafeInteger(market.baselineQuantity)) { market.status = "review_required"; market.settlementNote = "A verified opening stock count is missing."; changed = true; continue; }
-        const soldOut = (record.events || []).filter(event => event.type === "stock_sold_out" && Date.parse(event.occurredAt) >= Date.parse(market.baselineCapturedAt) && Date.parse(event.occurredAt) <= Date.parse(market.deadline)).sort((a,b)=>Date.parse(a.occurredAt)-Date.parse(b.occurredAt))[0];
-        market.status = "settled"; market.outcome = soldOut ? "yes" : "no"; market.stockSoldOutAt = soldOut?.occurredAt || null; market.settledAt = new Date().toISOString(); market.settlementSource = "verified_order_inventory_ledger"; changed = true; continue;
+        if (!record || !Number.isSafeInteger(market.baselineQuantity)) {
+          market.settlementNote = "Opening stock data is incomplete. The Ultimate Admin must verify the answer.";
+        } else {
+          const soldOut = (record.events || []).filter(event => event.type === "stock_sold_out" && Date.parse(event.occurredAt) >= Date.parse(market.baselineCapturedAt) && Date.parse(event.occurredAt) <= Date.parse(market.deadline)).sort((a,b)=>Date.parse(a.occurredAt)-Date.parse(b.occurredAt))[0];
+          market.suggestedOutcome = soldOut ? "yes" : "no";
+          market.suggestedStockSoldOutAt = soldOut?.occurredAt || null;
+          market.suggestionSource = "verified_order_inventory_ledger";
+        }
+      } else if (["price_direction","price_above","price_below"].includes(market.marketType)) {
+        const key = market.restaurantId + ":" + market.itemId;
+        const observations = (priceHistory[key] || []).filter(entry => Date.parse(entry.recordedAt) <= Date.parse(market.deadline)).sort((a,b)=>Date.parse(a.recordedAt)-Date.parse(b.recordedAt));
+        if (!observations.length) {
+          market.settlementNote = "No verified price observation exists at or before the deadline. The Ultimate Admin must verify the answer.";
+        } else {
+          const finalObservation = observations[observations.length - 1];
+          const finalPrice = Number(finalObservation.price), baselinePrice = Number(market.baselinePrice);
+          if (!Number.isFinite(finalPrice) || !Number.isFinite(baselinePrice)) {
+            market.settlementNote = "Price history contains an invalid value. The Ultimate Admin must verify the answer.";
+          } else {
+            market.suggestedOutcome = market.marketType === "price_direction"
+              ? (finalPrice > baselinePrice ? "rise" : finalPrice < baselinePrice ? "fall" : "unchanged")
+              : market.marketType === "price_above"
+                ? (finalPrice > Number(market.targetPrice) ? "yes" : "no")
+                : (finalPrice < Number(market.targetPrice) ? "yes" : "no");
+            market.suggestedFinalPrice = finalPrice;
+            market.suggestedFinalPriceRecordedAt = finalObservation.recordedAt;
+            market.suggestionSource = "verified_restaurant_menu_price_history";
+          }
+        }
       }
-      if (!["price_direction","price_above","price_below"].includes(market.marketType)) continue;
-      const key = market.restaurantId + ":" + market.itemId;
-      const observations = (priceHistory[key] || []).filter(entry => Date.parse(entry.recordedAt) <= Date.parse(market.deadline)).sort((a,b)=>Date.parse(a.recordedAt)-Date.parse(b.recordedAt));
-      if (!observations.length) { market.status = "review_required"; market.settlementNote = "No verified price observation exists at or before the market deadline."; changed = true; continue; }
-      const finalObservation = observations[observations.length - 1];
-      const finalPrice = Number(finalObservation.price), baselinePrice = Number(market.baselinePrice);
-      if (!Number.isFinite(finalPrice) || !Number.isFinite(baselinePrice)) { market.status = "review_required"; market.settlementNote = "Price history contains an invalid value."; changed = true; continue; }
-      let outcome;
-      if (market.marketType === "price_direction") outcome = finalPrice > baselinePrice ? "rise" : finalPrice < baselinePrice ? "fall" : "unchanged";
-      else if (market.marketType === "price_above") outcome = finalPrice > Number(market.targetPrice) ? "yes" : "no";
-      else outcome = finalPrice < Number(market.targetPrice) ? "yes" : "no";
-      market.status = "settled"; market.outcome = outcome; market.finalPrice = finalPrice; market.finalPriceRecordedAt = finalObservation.recordedAt; market.settledAt = new Date().toISOString(); market.settlementSource = "verified_restaurant_menu_price_history"; changed = true;
+      changed = true;
     }
     if (changed) saveFbxMarkets(markets);
   }
@@ -6077,10 +6095,16 @@ app.use((req, res, next) => {
     settleExpiredPriceMarkets();
     const markets = readFbxMarkets();
 
-    const visibleMarkets = markets.filter(m => m.status !== "draft" || req.account.isSuperAdmin);
+    const visibleMarkets = markets.filter(m => m.status !== "draft" || req.account.isSuperAdmin).map(m => {
+      const picks = Array.isArray(m.predictions) ? m.predictions : [];
+      const mine = picks.find(p => p.username === req.account.username);
+      const publicMarket = { ...m, predictions: undefined, myPrediction: mine?.selection || null, predictionCount: picks.length };
+      if (m.status === "settled") publicMarket.correctPredictionCount = picks.filter(p => p.isCorrect === true).length;
+      return publicMarket;
+    });
     const tickets = readFbxTickets().filter(t => req.account.isSuperAdmin || t.createdBy === req.account.username);
-    res.set("Cache-Control", "no-store");
-    res.json({ markets: visibleMarkets, tickets: tickets.slice(0,50), isUltimateAdmin: Boolean(req.account.isSuperAdmin), practiceOnly: true, note: "Practice-only credits have no cash value and cannot be purchased, transferred, or redeemed." });
+    res.set("Cache-Control", "no-store, private");
+    res.json({ markets: visibleMarkets, tickets: tickets.slice(0,50), isUltimateAdmin: Boolean(req.account.isSuperAdmin), accountRole: req.account.role, practiceOnly: true, note: "Practice-only predictions have no cash value and cannot be purchased, transferred, or redeemed." });
   });
   app.post("/api/superadmin/foodback-exchange/markets", requireRole("admin"), requireUltimateAdmin, (req, res) => {
     const question = String(req.body.question || "").trim();
@@ -6110,9 +6134,58 @@ app.use((req, res, next) => {
       priceHistory[priceKey] = priceHistory[priceKey].slice(-1000);
       saveStoredJson(priceHistoryFile, priceHistory);
     }
-    const market = { id: "FBXM-" + crypto.randomUUID(), question, marketType, targetPrice, baselinePrice: ["price_direction","price_above","price_below"].includes(marketType) ? Number(item.price) : null, baselineQuantity: marketType === "inventory_sellout" ? openingInventory.quantity : null, baselineCapturedAt, restaurantId, restaurantName: restaurant.name, itemId, itemName: item.name, deadline: new Date(deadline).toISOString(), status: "open", createdAt: baselineCapturedAt, createdBy: req.account.username, outcome: null, settledAt: null, inventoryEventId: null, practiceOnly: true };
+    const market = { id: "FBXM-" + crypto.randomUUID(), question, marketType, targetPrice, baselinePrice: ["price_direction","price_above","price_below"].includes(marketType) ? Number(item.price) : null, baselineQuantity: marketType === "inventory_sellout" ? openingInventory.quantity : null, baselineCapturedAt, restaurantId, restaurantName: restaurant.name, itemId: item.id, itemName: item.name, deadline: new Date(deadline).toISOString(), status: "open", createdAt: baselineCapturedAt, createdBy: req.account.username, outcome: null, settledAt: null, predictions: [], practiceOnly: true };
     const markets = readFbxMarkets(); markets.unshift(market); saveFbxMarkets(markets.slice(0,2000));
     res.status(201).json({ market });
+  });
+  app.post("/api/foodback-exchange/markets/:id/predictions", requireLogin, (req, res) => {
+    if (req.account.role !== "student") return res.status(403).json({ error: "Only student accounts can submit a practice prediction." });
+    const markets = readFbxMarkets();
+    const market = markets.find(m => m.id === req.params.id);
+    if (!market) return res.status(404).json({ error: "Market not found." });
+    if (market.status !== "open" || Date.parse(market.deadline) <= Date.now()) return res.status(409).json({ error: "This market is closed and no longer accepts predictions." });
+    const selection = String(req.body.selection || "").trim().toLowerCase();
+    const options = market.marketType === "price_direction" ? ["rise","fall","unchanged"] : ["yes","no"];
+    if (!options.includes(selection)) return res.status(400).json({ error: "Choose one of the available prediction options." });
+    market.predictions = Array.isArray(market.predictions) ? market.predictions : [];
+    const existing = market.predictions.find(p => p.username === req.account.username);
+    if (existing) {
+      existing.selection = selection;
+      existing.updatedAt = new Date().toISOString();
+    } else {
+      market.predictions.push({ username: req.account.username, selection, submittedAt: new Date().toISOString(), isCorrect: null });
+    }
+    saveFbxMarkets(markets);
+    res.set("Cache-Control", "no-store, private");
+    res.json({ ok: true, marketId: market.id, selection, message: "Your practice prediction has been saved. You can change it until the market closes." });
+  });
+  app.post("/api/superadmin/foodback-exchange/markets/:id/result", requireRole("admin"), requireUltimateAdmin, (req, res) => {
+    settleExpiredPriceMarkets();
+    const markets = readFbxMarkets();
+    const market = markets.find(m => m.id === req.params.id);
+    if (!market) return res.status(404).json({ error: "Market not found." });
+    if (market.status === "settled") return res.status(409).json({ error: "A result has already been published for this market." });
+    if (Date.parse(market.deadline) > Date.now()) return res.status(409).json({ error: "The market timer has not finished. Results can only be published after the deadline." });
+    const outcome = String(req.body.outcome || "").trim().toLowerCase();
+    const allowed = market.marketType === "price_direction" ? ["rise","fall","unchanged"] : ["yes","no"];
+    if (!allowed.includes(outcome)) return res.status(400).json({ error: "Choose a valid verified answer for this question type." });
+    const now = new Date().toISOString();
+    market.predictions = Array.isArray(market.predictions) ? market.predictions : [];
+    for (const prediction of market.predictions) {
+      prediction.isCorrect = prediction.selection === outcome;
+      prediction.gradedAt = now;
+    }
+    market.outcome = outcome;
+    market.status = "settled";
+    market.settledAt = now;
+    market.resultPublishedAt = now;
+    market.resultPublishedBy = req.account.username;
+    market.resultSource = "ultimate_admin_verified_answer";
+    market.finalPrice = req.body.finalPrice === undefined || req.body.finalPrice === "" ? (market.suggestedFinalPrice ?? null) : Number(req.body.finalPrice);
+    if (market.finalPrice !== null && (!Number.isFinite(market.finalPrice) || market.finalPrice < 0)) return res.status(400).json({ error: "Enter a valid final price." });
+    market.stockSoldOutAt = market.suggestedStockSoldOutAt || null;
+    saveFbxMarkets(markets);
+    res.json({ market: { id: market.id, status: market.status, outcome: market.outcome, predictionCount: market.predictions.length, correctCount: market.predictions.filter(p => p.isCorrect).length, incorrectCount: market.predictions.filter(p => p.isCorrect === false).length }, message: "Verified answer published and all submitted predictions graded." });
   });
   app.patch("/api/superadmin/foodback-exchange/markets/:id", requireRole("admin"), requireUltimateAdmin, (req, res) => {
     const markets = readFbxMarkets(); const market = markets.find(m => m.id === req.params.id);

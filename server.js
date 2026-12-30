@@ -6268,10 +6268,12 @@ app.use((req, res, next) => {
           to_regclass('public.coc_ai_pay_beneficiaries') IS NOT NULL AS beneficiaries,
           to_regclass('public.coc_ai_pay_requests') IS NOT NULL AS requests,
           to_regclass('public.coc_ai_pay_transfers') IS NOT NULL AS transfers,
-          to_regclass('public.coc_ai_pay_audit_events') IS NOT NULL AS audit_events`
+          to_regclass('public.coc_ai_pay_audit_events') IS NOT NULL AS audit_events,
+          to_regclass('public.coc_ai_pay_order_allocations') IS NOT NULL AS allocations,
+          to_regclass('public.coc_ai_pay_collection_evidence') IS NOT NULL AS collection_evidence`
       );
       const schema = result.rows[0] || {};
-      const schemaReady = Boolean(schema.beneficiaries && schema.requests && schema.transfers && schema.audit_events);
+      const schemaReady = Boolean(schema.beneficiaries && schema.requests && schema.transfers && schema.audit_events && schema.allocations && schema.collection_evidence);
       return res.json({
         available: schemaReady,
         liveTransferEnabled: false,
@@ -6281,6 +6283,8 @@ app.use((req, res, next) => {
           requests: Boolean(schema.requests),
           transferStatusRecords: Boolean(schema.transfers),
           appendOnlyAudit: Boolean(schema.audit_events),
+          allocations: Boolean(schema.allocations),
+          collectionEvidence: Boolean(schema.collection_evidence),
           requestRepository: schemaReady,
           provider: false,
           signedWebhooks: false,

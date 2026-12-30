@@ -2,6 +2,10 @@
 
 Updated: 2026-12-30
 
+## Migration order
+
+Apply `20261230_ai_pay_foundation.sql` first, then `20261230_ai_pay_allocations_and_collection.sql`. The second migration adds a foreign-key constraint so every AI Pay request must reference a real allocation row. Back up and validate both migrations in staging before any authorized database owner applies them.
+
 ## Why this is separate
 
 The current Express order flow persists one merchant per order in the JSON-backed order record. It does not support a verified multi-merchant allocation list. It also has a customer bank-transfer receipt flow and merchant-side verification, which is not equivalent to platform-confirmed collection of customer funds for a merchant payout.

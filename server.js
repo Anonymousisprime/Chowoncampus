@@ -6463,6 +6463,30 @@ app.use((req, res, next) => {
     }
   });
 
+  // Agents may inspect readiness only for orders assigned to their own account.
+  // This endpoint never accepts bank details, creates allocations, or submits requests.
+  app.get("/api/agent/ai-pay/order-readiness/:orderId", requireRole("agent"), (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    const orderId = String(req.params.orderId || "").trim();
+    if (!orderId || orderId.length > 120) {
+      return res.status(400).json({ error: "A valid order ID is required.", requestSubmissionEnabled: false, liveTransferEnabled: false });
+    }
+    const order = readOrders().find(item => String(item?.id || "") === orderId) || null;
+    if (!order) return res.status(404).json({ error: "Order not found.", requestSubmissionEnabled: false, liveTransferEnabled: false });
+    if (String(order.assignedAgentId || "") !== String(req.account.agentId || "")) {
+      return res.status(403).json({ error: "You can inspect only orders assigned to your agent account.", requestSubmissionEnabled: false, liveTransferEnabled: false });
+    }
+    const readiness = inspectOrderForAiPay(order);
+    return res.json({
+      orderFound: true,
+      orderId,
+      readiness,
+      requestSubmissionEnabled: false,
+      liveTransferEnabled: false,
+      message: "Readiness check only. No payout request was submitted."
+    });
+  });
+
   // Unknown API routes
 app.use("/api", (req, res) => {
   res.status(404).json({ error: "API endpoint not found." });

@@ -101,3 +101,13 @@ The existing bank-transfer flow is based on a student receipt and merchant-side 
 - Added `tests/ai-pay-order-readiness.test.js` for legacy-order blocking, receipt-only blocking, complete evidence shape, invalid amounts, blocked orders, and missing orders.
 - This is not yet wired to an HTTP route or production order records. The complete CI run must be green before relying on the code.
 - Added Ultimate Admin read-only endpoint `GET /api/superadmin/ai-pay/order-readiness/:orderId`. It returns blocker codes and aggregate readiness counts for an existing order; it does not expose customer details, mutate the order, create an allocation, or submit a request.
+
+## Receipt generator foundation (2026-12-30)
+
+- Added `lib/receipt-generator.js` with an HTML receipt generator for customer orders and a separate provider-confirmed AI Pay payout receipt template.
+- Added authenticated `GET /api/orders/:id/receipt` for students. It only serves the student's own order and refuses to generate a receipt until the server's payment-status predicate confirms payment.
+- The customer receipt uses server-stored line items, merchant, order number, payment method, payment date, and fee totals. User-controlled fields are HTML-escaped. It includes a print / Save as PDF action and no-store response headers.
+- Added a Download payment receipt link to the student order-tracking screen and refreshed the app script cache key.
+- AI Pay payout receipt generation is currently a tested template only. It requires a transfer record with `status: paid`, `providerVerified: true`, provider transaction reference, merchant name, amount, and paid timestamp. It is not exposed as an endpoint because there is no approved provider adapter or verified payout record yet.
+- Added receipt tests for payment gating, ownership-relevant route integration, escaping, invalid values, and provider-confirmed payout-only generation. CI now syntax-checks the receipt module and browser app.
+- This work has not yet been verified by a completed GitHub Actions run. The customer receipt endpoint is code on the feature branch and is not live until the PR is reviewed, merged, and deployed.

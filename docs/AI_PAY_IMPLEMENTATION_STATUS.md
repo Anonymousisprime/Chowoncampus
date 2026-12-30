@@ -176,3 +176,6 @@ Apply the new review migration only after the existing AI Pay foundation, alloca
 
 
 - Agent readiness checks are rate-limited to 20 per minute per agent/IP combination to reduce order-ID probing. The agent request-history list refreshes at most every 30 seconds during dashboard polling, with a manual refresh option.
+
+
+- Readiness additionally requires the signed provider event to have been processed, and rejects an allocation whose currency differs from the verified collection currency.

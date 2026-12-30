@@ -60,3 +60,10 @@ The repository expects the account payload to already be encrypted and the accou
 ## Ultimate Admin beneficiary metadata view (2026-12-30)
 
 A read-only `GET /api/superadmin/ai-pay/beneficiaries` endpoint now returns version, merchant, bank name/code, review state, active state, and reviewer metadata. It deliberately excludes encrypted account payloads and account fingerprints. The repository query is parameterized and validates optional merchant/status filters. This is a metadata view only; it does not decrypt, display, approve, reject, or modify banking information.
+
+
+## Settlement safety hardening (2026-12-30)
+
+- Generic repository and core state-transition helpers cannot set requests to `paid`, `failed`, or `reversed`.
+- Those terminal outcomes are reserved for a future provider reconciliation path that verifies authenticated provider evidence. An admin status edit or an agent action must not be able to declare a transfer complete.
+- Tests now assert that generic transitions cannot settle a payment request.

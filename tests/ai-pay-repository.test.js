@@ -213,3 +213,54 @@ test("generic repository transitions cannot mark a request paid, failed, or reve
   }
   assert.equal(pool.calls.some(call => call.sql?.includes("UPDATE coc_ai_pay_requests")), false);
 });
+
+
+test("persisted readiness reads allocations, approved beneficiary metadata and signed provider collection evidence", async () => {
+  const calls = [];
+  const pool = {
+    async query(sql, values) {
+      calls.push({ sql: String(sql), values });
+      if (String(sql).includes("FROM coc_ai_pay_order_allocations")) return { rows: [{
+        id: "ALLOC-1", merchant_type: "restaurant", merchant_id: "REST-1",
+        currency: "NGN", merchant_payable_minor: "230000", calculation_version: "v1",
+        allocation_status: "ready", active_beneficiary_id: "BEN-1",
+        active_beneficiary_version: 2, existing_request_id: null
+      }] };
+      if (String(sql).includes("FROM coc_ai_pay_collection_evidence")) return { rows: [{
+        provider: "test-provider", provider_transaction_id: "TX-1", provider_event_id: "EV-1",
+        amount_minor: "250000", currency: "NGN", evidence_digest: "a".repeat(64),
+        verified_at: "2026-12-30T10:00:00.000Z", matched_provider_event_id: "EV-1"
+      }] };
+      return { rows: [] };
+    },
+    async connect() { throw new Error("not expected"); }
+  };
+  const repo = createAiPayRepository(pool);
+  const result = await repo.getOrderReadinessData({ orderId: "ORD-1" });
+  assert.equal(result.allocations[0].payableAmountMinor, 230000);
+  assert.equal(result.allocations[0].beneficiaryApproved, true);
+  assert.equal(result.collectionEvidence.providerVerified, true);
+  assert.ok(calls.every(call => call.values[0] === "ORD-1"));
+  assert.equal(calls.some(call => /encrypted_account_payload|account_fingerprint/.test(call.sql)), false);
+});
+
+test("persisted readiness rejects missing signed provider evidence and reports pending request", async () => {
+  const pool = {
+    async query(sql) {
+      if (String(sql).includes("FROM coc_ai_pay_order_allocations")) return { rows: [{
+        id: "ALLOC-2", merchant_type: "restaurant", merchant_id: "REST-2",
+        currency: "NGN", merchant_payable_minor: "10000", calculation_version: "v1",
+        allocation_status: "ready", active_beneficiary_id: null,
+        active_beneficiary_version: null, existing_request_id: "REQ-2"
+      }] };
+      if (String(sql).includes("FROM coc_ai_pay_collection_evidence")) return { rows: [] };
+      return { rows: [] };
+    },
+    async connect() { throw new Error("not expected"); }
+  };
+  const repo = createAiPayRepository(pool);
+  const result = await repo.getOrderReadinessData({ orderId: "ORD-2" });
+  assert.equal(result.collectionEvidence, null);
+  assert.equal(result.allocations[0].beneficiaryApproved, false);
+  assert.equal(result.allocations[0].existingRequestId, "REQ-2");
+});

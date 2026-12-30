@@ -5,6 +5,10 @@ const express = require("express");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { createSessionRecord, readLiveSession, createRateLimiter, applySecurityHeaders, sameOriginGuard, tokenFromCookieHeader } = require("./lib/ai-pay-security");
+const { createAiPayRepository } = require("./lib/ai-pay-repository");
+const { inspectOrderForAiPay } = require("./lib/ai-pay-order-readiness");
+const { buildCustomerOrderReceiptHtml } = require("./lib/receipt-generator");
 
 const { Pool } = require("pg");
 const webPush = require("web-push");
@@ -242,6 +246,26 @@ async function start() {
 const app = express();
 const PORT = process.env.PORT || (process.env.RENDER_SERVICE_ID ? 10000 : 3000);
 const IS_PRODUCTION = process.env.NODE_ENV === "production";
+app.disable("x-powered-by");
+// Render terminates TLS at one trusted proxy hop. Keep this explicit so IP-based
+// throttling uses the client address supplied by the platform proxy.
+if (process.env.RENDER_SERVICE_ID) app.set("trust proxy", 1);
+app.use(applySecurityHeaders);
+app.use(sameOriginGuard(String(process.env.COC_ALLOWED_ORIGINS || "").split(",").map(value => value.trim()).filter(Boolean)));
+const staffLoginRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000, max: 8,
+  keyGenerator: req => (req.ip || "unknown") + ":" + String(req.body.username || "").trim().toLowerCase().slice(0, 120),
+  message: "Too many sign-in attempts for this account from this connection. Please wait 15 minutes and try again."
+});
+const staffLoginNetworkLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60, message: "Too many sign-in attempts from this connection. Please wait and try again." });
+const studentLoginRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000, max: 8,
+  keyGenerator: req => (req.ip || "unknown") + ":" + String(req.body.phone || "").trim().slice(0, 40),
+  message: "Too many sign-in attempts for this account from this connection. Please wait 15 minutes and try again."
+});
+const studentLoginNetworkLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 120, message: "Too many sign-in attempts from this connection. Please wait and try again." });
+const registrationRateLimit = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 30, message: "Too many account creation attempts. Please try again later." });
+const aiPayReadinessRateLimit = createRateLimiter({ windowMs: 60 * 1000, max: 20, keyGenerator: req => String(req.account?.agentId || "unknown") + ":" + String(req.ip || req.socket?.remoteAddress || "unknown"), message: "Too many AI Pay readiness checks. Please wait a minute and try again." });
 // Fixed delivery fee for every order.
 const FIXED_DELIVERY_FEE = 300;
 const STUDENT_PAYMENT_FEE_RATE = 0.01;
@@ -751,17 +775,8 @@ function safeAccount(account) {
 }
 
 function getSession(req) {
-  const cookies = (req.headers.cookie || "").split(";").map(v => v.trim());
-  const cookie = cookies.find(v => v.startsWith("coc_session="));
-
-  if (!cookie) return null;
-
-  try {
-    const token = decodeURIComponent(cookie.slice("coc_session=".length));
-    return sessions.get(token) || null;
-  } catch {
-    return null;
-  }
+  const token = tokenFromCookieHeader(req.headers.cookie);
+  return readLiveSession(sessions, token);
 }
 
 function requireLogin(req, res, next) {
@@ -1110,7 +1125,7 @@ function setSessionCookie(res, token) {
 }
 
 // Student sign-up: no SMS verification yet. Phone numbers are collected but NOT marked verified.
-app.post("/api/student/register", (req, res) => {
+app.post("/api/student/register", registrationRateLimit, (req, res) => {
   const name = String(req.body.name || "").trim();
   const phone = normalizeNigerianPhone(req.body.phone);
   const password = String(req.body.password || "");
@@ -1141,7 +1156,7 @@ app.post("/api/student/register", (req, res) => {
     saveStudents(students);
     const account = { username: student.phone, role: "student", name: student.name };
     const token = crypto.randomBytes(32).toString("hex");
-    sessions.set(token, account);
+    sessions.set(token, createSessionRecord(account));
     setSessionCookie(res, token);
     res.status(201).json({ account, message: "Account created. Your phone number has not been verified." });
   } catch (error) {
@@ -1304,7 +1319,7 @@ app.post("/api/student/forgot-password/reset", async (req, res) => {
 });
 
 // Student login is separate from staff/admin login.
-app.post("/api/student/login", (req, res) => {
+app.post("/api/student/login", studentLoginRateLimit, studentLoginNetworkLimit, (req, res) => {
   const phone = normalizeNigerianPhone(req.body.phone);
   const password = String(req.body.password || "");
   if (!phone || !password) return res.status(400).json({ error: "Enter a valid phone number and your password." });
@@ -1320,7 +1335,7 @@ app.post("/api/student/login", (req, res) => {
     }
     const account = { username: student.phone, role: "student", name: student.name };
     const token = crypto.randomBytes(32).toString("hex");
-    sessions.set(token, account);
+    sessions.set(token, createSessionRecord(account));
     setSessionCookie(res, token);
     res.json({ account });
   } catch (error) {
@@ -2229,7 +2244,7 @@ app.patch("/api/admin/other-businesses/:id", requireSuperAdmin, (req, res) => {
 
 // Staff login endpoint is used by the separate admin login page and staff accounts.
 // Login
-app.post("/api/login", (req, res) => {
+app.post("/api/login", staffLoginRateLimit, staffLoginNetworkLimit, (req, res) => {
   const username = String(req.body.username || "").trim().toLowerCase();
   const password = String(req.body.password || "");
 
@@ -2292,7 +2307,7 @@ app.post("/api/login", (req, res) => {
 
   const authenticatedAccount = businessAccount ? { username: businessAccount.username, role: "business", businessId: businessAccount.id, name: businessAccount.name } : account;
   const token = crypto.randomBytes(32).toString("hex");
-  sessions.set(token, safeAccount(authenticatedAccount));
+  sessions.set(token, createSessionRecord(safeAccount(authenticatedAccount)));
 
   res.setHeader(
     "Set-Cookie",
@@ -2836,6 +2851,55 @@ app.get("/api/orders", requireLogin, (req, res) => {
   }
 });
 
+// Generate a customer-facing receipt from server-stored order data after payment confirmation.
+app.get("/api/orders/:id/receipt", requireRole("student"), (req, res) => {
+  const order = readOrders().find(item => String(item.id) === String(req.params.id));
+  if (!order) return res.status(404).json({ error: "Order not found." });
+  if (String(order.customerPhone) !== String(req.account.username)) {
+    return res.status(403).json({ error: "You can only access receipts for your own orders." });
+  }
+  if (!isVerifiedOrderPayment(order)) {
+    return res.status(409).json({ error: "A receipt is available after payment has been confirmed.", receiptAvailable: false });
+  }
+  try {
+    const html = buildCustomerOrderReceiptHtml(order, { paymentConfirmed: true });
+    res.set({
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Disposition": 'inline; filename="' + String(order.orderNumber).replace(/[^A-Za-z0-9_-]/g, "") + '-receipt.html"',
+      "Cache-Control": "no-store, private",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    });
+    return res.send(html);
+  } catch (error) {
+    console.error("Customer order receipt generation failed:", error.message || error);
+    return res.status(503).json({ error: "The receipt could not be generated right now." });
+  }
+});
+
+// Students can revisit their own paid receipts after an order leaves the active dashboard.
+app.get("/api/student/receipts", requireRole("student"), (req, res) => {
+  try {
+    const receipts = readOrders()
+      .filter(order => String(order.customerPhone) === String(req.account.username) && isVerifiedOrderPayment(order))
+      .sort((a, b) => Date.parse(b.paidAt || b.approvedAt || b.createdAt || 0) - Date.parse(a.paidAt || a.approvedAt || a.createdAt || 0))
+      .slice(0, 100)
+      .map(order => ({
+        orderId: order.id,
+        orderNumber: order.orderNumber || null,
+        merchantName: order.restaurantName || "Campus merchant",
+        paidAt: order.paidAt || order.approvedAt || null,
+        total: Number(order.total) || 0,
+        paymentMethod: order.paymentMethod === "foodback" ? "FoodBack" : "Bank transfer"
+      }));
+    res.set("Cache-Control", "no-store, private");
+    return res.json({ receipts });
+  } catch (error) {
+    console.error("Student receipt archive lookup failed:", error.message || error);
+    return res.status(503).json({ error: "Your receipt archive is temporarily unavailable." });
+  }
+});
+
 // Ratings are stored on completed orders, so each order can only be reviewed once.
 app.post("/api/orders/:id/rating", requireRole("student"), (req, res) => {
   const orders = readOrders();
@@ -3152,8 +3216,10 @@ app.post("/api/superadmin/foodback-orders/:id/review", requireSuperAdmin, (req, 
   if (order.status !== "Awaiting admin approval") return res.status(409).json({ error: "This FoodBack order has already been reviewed." });
   const now = new Date().toISOString();
   if (decision === "approve") {
+    if (!order.orderNumber) order.orderNumber = `COC-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     order.status = "Confirmed";
     order.paymentStatus = "Paid — FoodBack approved";
+    order.paidAt = now;
     order.approvedBy = req.account.username;
     order.approvedAt = now;
     order.updatedAt = now;
@@ -6235,6 +6301,217 @@ app.use((req, res, next) => {
   });
   app.get("/api/superadmin/foodback-exchange/tickets", requireRole("admin"), requireUltimateAdmin, (req, res) => {
     res.json({ tickets: readFbxTickets() });
+  });
+
+  // AI Pay read-only surfaces. These remain unavailable until the reviewed schema migration exists.
+  const aiPayRepository = storagePool ? createAiPayRepository(storagePool) : null;
+
+  app.get("/api/superadmin/ai-pay/security-status", requireSuperAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    if (!storagePool) {
+      return res.status(503).json({
+        available: false,
+        liveTransferEnabled: false,
+        reason: "Database storage is not configured.",
+        components: { schema: false, requestRepository: false, provider: false }
+      });
+    }
+    try {
+      const result = await storagePool.query(
+        `SELECT
+          to_regclass('public.coc_ai_pay_beneficiaries') IS NOT NULL AS beneficiaries,
+          to_regclass('public.coc_ai_pay_requests') IS NOT NULL AS requests,
+          to_regclass('public.coc_ai_pay_transfers') IS NOT NULL AS transfers,
+          to_regclass('public.coc_ai_pay_audit_events') IS NOT NULL AS audit_events,
+          to_regclass('public.coc_ai_pay_order_allocations') IS NOT NULL AS allocations,
+          to_regclass('public.coc_ai_pay_collection_evidence') IS NOT NULL AS collection_evidence,
+          to_regclass('public.coc_ai_pay_provider_events') IS NOT NULL AS provider_events,
+          to_regclass('public.coc_ai_pay_review_decisions') IS NOT NULL AS review_decisions`
+      );
+      const schema = result.rows[0] || {};
+      const schemaReady = Boolean(schema.beneficiaries && schema.requests && schema.transfers && schema.audit_events && schema.allocations && schema.collection_evidence && schema.provider_events && schema.review_decisions);
+      return res.json({
+        available: schemaReady,
+        liveTransferEnabled: false,
+        components: {
+          schema: schemaReady,
+          beneficiaries: Boolean(schema.beneficiaries),
+          requests: Boolean(schema.requests),
+          transferStatusRecords: Boolean(schema.transfers),
+          appendOnlyAudit: Boolean(schema.audit_events),
+          allocations: Boolean(schema.allocations),
+          collectionEvidence: Boolean(schema.collection_evidence),
+          providerEventInbox: Boolean(schema.provider_events),
+          adminReviewDecisions: Boolean(schema.review_decisions),
+          providerEvidenceContract: true,
+          requestRepository: schemaReady,
+          provider: false,
+          signedWebhooks: false,
+          reconciliation: false,
+          persistentSessions: false,
+          distributedRateLimiting: false
+        },
+        message: schemaReady
+          ? "AI Pay schema is present. Request and beneficiary operations are not yet exposed for live use."
+          : "AI Pay schema migration has not been fully applied. No payment operations are available."
+      });
+    } catch (error) {
+      console.error("AI Pay security status check failed:", error.message || error);
+      return res.status(503).json({ available: false, liveTransferEnabled: false, error: "AI Pay status is temporarily unavailable." });
+    }
+  });
+
+  // Read-only inspection of the existing order record; never creates an allocation or payout request.
+  app.get("/api/superadmin/ai-pay/order-readiness/:orderId", requireSuperAdmin, (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    const orderId = String(req.params.orderId || "").trim();
+    if (!orderId || orderId.length > 120) {
+      return res.status(400).json({ error: "A valid order ID is required.", liveTransferEnabled: false });
+    }
+    try {
+      const order = readOrders().find(item => String(item?.id || "") === orderId) || null;
+      const readiness = inspectOrderForAiPay(order);
+      return res.status(order ? 200 : 404).json({
+        orderFound: Boolean(order),
+        readiness,
+        liveTransferEnabled: false,
+        requestSubmissionEnabled: false
+      });
+    } catch (error) {
+      console.error("AI Pay order readiness inspection failed:", error.message || error);
+      return res.status(503).json({
+        error: "Order readiness is temporarily unavailable.",
+        liveTransferEnabled: false,
+        requestSubmissionEnabled: false
+      });
+    }
+  });
+
+  app.get("/api/superadmin/ai-pay/beneficiaries", requireSuperAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    if (!aiPayRepository) return res.status(503).json({ error: "AI Pay database storage is not configured." });
+    try {
+      const status = req.query.status ? String(req.query.status) : null;
+      const merchantType = req.query.merchantType ? String(req.query.merchantType) : null;
+      const merchantId = req.query.merchantId ? String(req.query.merchantId) : null;
+      const beneficiaries = await aiPayRepository.listBeneficiaries({
+        status, merchantType, merchantId,
+        limit: Math.min(200, Math.max(1, Number.parseInt(req.query.limit, 10) || 100))
+      });
+      return res.json({
+        beneficiaries,
+        sensitiveAccountDataIncluded: false,
+        message: "Only beneficiary review metadata is returned. Encrypted account payloads and fingerprints are never exposed by this endpoint."
+      });
+    } catch (error) {
+      console.error("AI Pay beneficiary metadata list failed:", error.message || error);
+      return res.status(503).json({ error: "AI Pay beneficiary metadata is not available." });
+    }
+  });
+
+  app.get("/api/superadmin/ai-pay/requests", requireSuperAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    if (!aiPayRepository) return res.status(503).json({ error: "AI Pay database storage is not configured.", liveTransferEnabled: false });
+    try {
+      const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
+      const requests = await aiPayRepository.listRequests({ status: req.query.status || null, limit, before: req.query.before || null });
+      return res.json({ requests, liveTransferEnabled: false });
+    } catch (error) {
+      console.error("AI Pay admin request list failed:", error.message || error);
+      return res.status(503).json({ error: "AI Pay request records are not available. Confirm the reviewed schema migration has been applied.", liveTransferEnabled: false });
+    }
+  });
+
+  app.get("/api/superadmin/ai-pay/requests/:id/reviews", requireSuperAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    if (!aiPayRepository) return res.status(503).json({ error: "AI Pay database storage is not configured." });
+    try {
+      const reviews = await aiPayRepository.listAdminReviewDecisions({ requestId: String(req.params.id || ""), limit: 20 });
+      return res.json({
+        reviews,
+        approvalCount: reviews.filter(item => item.decision === "approve").length,
+        rejected: reviews.some(item => item.decision === "reject"),
+        payoutAuthorized: false
+      });
+    } catch (error) {
+      console.error("AI Pay review history lookup failed:", error.message || error);
+      return res.status(503).json({ error: "AI Pay review history is not available. Confirm the review migration has been applied.", payoutAuthorized: false });
+    }
+  });
+
+  app.get("/api/superadmin/ai-pay/requests/:id/audit", requireSuperAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    if (!aiPayRepository) return res.status(503).json({ error: "AI Pay database storage is not configured." });
+    try {
+      const events = await aiPayRepository.listAuditEvents({ requestId: req.params.id, limit: 100 });
+      return res.json({ events });
+    } catch (error) {
+      console.error("AI Pay audit lookup failed:", error.message || error);
+      return res.status(503).json({ error: "AI Pay audit history is not available." });
+    }
+  });
+
+  app.get("/api/agent/ai-pay/requests", requireRole("agent"), async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    if (!aiPayRepository) return res.status(503).json({ error: "AI Pay database storage is not configured.", liveTransferEnabled: false });
+    try {
+      const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 25));
+      const requests = await aiPayRepository.listRequests({ agentId: req.account.agentId, limit, before: req.query.before || null });
+      return res.json({ requests, liveTransferEnabled: false });
+    } catch (error) {
+      console.error("AI Pay agent request list failed:", error.message || error);
+      return res.status(503).json({ error: "AI Pay request records are not available. No payment action was performed.", liveTransferEnabled: false });
+    }
+  });
+
+  // Agents may inspect readiness only for orders assigned to their own account.
+  // This endpoint never accepts bank details, creates allocations, or submits requests.
+  app.get("/api/agent/ai-pay/order-readiness/:orderId", requireRole("agent"), aiPayReadinessRateLimit, (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    const orderId = String(req.params.orderId || "").trim();
+    if (!orderId || orderId.length > 120) {
+      return res.status(400).json({ error: "A valid order ID is required.", requestSubmissionEnabled: false, liveTransferEnabled: false });
+    }
+    const order = readOrders().find(item => String(item?.id || "") === orderId) || null;
+    if (!order) return res.status(404).json({ error: "Order not found.", requestSubmissionEnabled: false, liveTransferEnabled: false });
+    if (String(order.assignedAgentId || "") !== String(req.account.agentId || "")) {
+      return res.status(403).json({ error: "You can inspect only orders assigned to your agent account.", requestSubmissionEnabled: false, liveTransferEnabled: false });
+    }
+    if (!aiPayRepository) {
+      return res.status(503).json({
+        orderFound: true,
+        orderId,
+        error: "AI Pay database storage is not configured. Persisted allocations and payment evidence cannot be checked.",
+        readiness: { eligibleForRequest: false, blockers: ["ai_pay_database_unavailable"], allocationCount: 0, merchantCount: 0, collectionConfirmed: false },
+        requestSubmissionEnabled: false,
+        liveTransferEnabled: false
+      });
+    }
+    (async () => {
+      const persisted = await aiPayRepository.getOrderReadinessData({ orderId });
+      const readiness = inspectOrderForAiPay({
+        ...order,
+        aiPayAllocations: persisted.allocations,
+        aiPayCollectionEvidence: persisted.collectionEvidence
+      });
+      return res.json({
+        orderFound: true,
+        orderId,
+        readiness,
+        requestSubmissionEnabled: false,
+        liveTransferEnabled: false,
+        message: readiness.eligibleForRequest
+          ? "Readiness checks passed. Request submission remains disabled pending the remaining approval and provider controls."
+          : "Readiness check only. Resolve the listed blockers. No payout request was submitted."
+      });
+    })().catch(error => {
+      console.error("AI Pay persisted order readiness failed:", error.message || error);
+      return res.status(503).json({
+        error: "Persisted AI Pay readiness records are not available. No payment action was performed.",
+        requestSubmissionEnabled: false,
+        liveTransferEnabled: false
+      });
+    });
   });
 
   // Unknown API routes

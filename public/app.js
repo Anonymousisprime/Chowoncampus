@@ -715,6 +715,7 @@ function renderTrackedOrder(order, resultSelector = "#trackResult") {
   const items = order.items.map(item => `${item.qty} × ${escapeHtml(item.name)}`).join(", ");
   const steps = ["Awaiting payment", "Confirmed", "Preparing", "Ready for pickup", "Out for delivery", "Completed"];
   const cancelled = order.status === "Cancelled";
+  const paymentConfirmed = String(order.paymentStatus || "").startsWith("Paid —") || order.paymentStatus === "Paid — demo verified";
   const currentIndex = steps.indexOf(order.status);
   const history = Array.isArray(order.statusHistory) && order.statusHistory.length
     ? order.statusHistory
@@ -736,6 +737,7 @@ function renderTrackedOrder(order, resultSelector = "#trackResult") {
       ${state.account?.role === "student" && order.deliveryCode && (order.paymentMethod !== "bank_transfer" || String(order.paymentStatus || "").startsWith("Paid —")) && !["Completed", "Cancelled"].includes(order.status) ? `<section class="tracking-alert" style="background:#eaf5ee;border:1px solid #b9dec5;border-radius:12px;padding:14px;margin:14px 0"><strong>🔐 Your delivery handover code</strong><div style="font-size:28px;font-weight:900;letter-spacing:7px;margin:8px 0;color:#176b45">${escapeHtml(order.deliveryCode)}</div><p class="tiny muted">Keep this code private. Share it only when the agent has your food. The agent needs it to confirm delivery.</p></section>` : ""}
       <p>Food and packaging: <strong>${money(order.subtotal)}</strong></p><p>Delivery fee: <strong>${money(order.deliveryFee)}</strong></p>${Number(order.roomDeliveryFee) > 0 ? `<p>Room delivery surcharge: <strong>${money(order.roomDeliveryFee)}</strong></p>` : ""}<p>Payment fee (1%): <strong>${money(order.paymentFee || 0)}</strong></p><p>Total paid/payable: <strong>${money(order.total)}</strong></p>
       <p>Payment: <strong>${escapeHtml(order.paymentStatus || "Check with the restaurant")}</strong></p>
+      ${state.account?.role === "student" && paymentConfirmed ? `<p><a class="primary-button" href="/api/orders/${encodeURIComponent(order.id)}/receipt" target="_blank" rel="noopener noreferrer">Download payment receipt ↗</a></p>` : ""}
       ${state.account?.role === "student" && isBankTransferOrder(order) ? `
         ${studentMerchantAccount ? `<section class="tracking-alert" style="margin:14px 0;padding:14px;border:1px solid #b9dec5;border-radius:12px;background:#f2faf4"><h4>Transfer to this approved merchant account</h4><p>Bank: <strong>${escapeHtml(studentMerchantAccount.bankName || "")}</strong></p><p>Account name: <strong>${escapeHtml(studentMerchantAccount.accountName || "")}</strong></p><p style="font-size:1.2rem">Account number: <strong>${escapeHtml(studentMerchantAccount.accountNumber || "")}</strong></p><button type="button" class="secondary-button" data-copy-account="${escapeHtml(studentMerchantAccount.accountNumber || "")}" onclick="navigator.clipboard.writeText(this.dataset.copyAccount).then(()=>showToast(this.dataset.copyMessage))" data-copy-message="Account number copied">Copy account number</button><p class="tiny muted">Transfer exactly ${money(order.total)}. The merchant must confirm the bank credit before preparing your order.</p></section>` : `<section class="tracking-alert" style="margin:14px 0;padding:14px"><strong>Campus Bites bank details are not being returned to this screen.</strong><p class="tiny muted">Do not transfer until the account number is displayed. The receipt form is available below, but only submit it after a transfer to the verified merchant account.</p></section>`}
         ${order.paymentReceiptSubmitted ? `<section class="tracking-alert"><strong>Transfer receipt submitted ✓</strong><p>Waiting for the restaurant to confirm the actual bank credit. Your order ID and delivery code remain locked until confirmation.</p></section>` : `<section class="tracking-alert" style="margin:14px 0;padding:14px"><p><strong>⏳ Payment ID expires at ${order.paymentExpiresAt ? escapeHtml(new Date(order.paymentExpiresAt).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})) : "the five-minute deadline"}.</strong> Complete the transfer and upload your receipt before expiry. Otherwise this request is cancelled and you must place a new order to receive a new payment ID.</p><h4>Submit bank transfer receipt</h4><label>Bank transaction reference<input type="text" maxlength="120" data-bank-reference="${escapeHtml(order.id)}" placeholder="Enter transaction reference"></label><label class="primary-button" style="display:inline-flex;align-items:center;gap:8px;position:relative;overflow:hidden;cursor:pointer">📎 Choose receipt file<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" data-bank-receipt="${escapeHtml(order.id)}" aria-label="Choose bank transfer receipt" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer"></label><button type="button" class="primary-button" data-bank-verify="${escapeHtml(order.id)}">Upload receipt</button><p class="tiny muted">Submitting a receipt does not mark the order as paid. The restaurant must confirm the actual bank credit.</p></section>`}
@@ -2287,6 +2289,7 @@ async function loadDashboard(automatic = false) {
           <div class="student-dashboard-actions"><a class="primary-button" href="/foodback.html?view=refer" style="display:inline-flex;align-items:center;text-decoration:none">🎁 Refer &amp; Earn</a><a class="secondary-button" href="/foodback.html" style="display:inline-flex;align-items:center;text-decoration:none">View transactions</a></div>
         </section>
         <section class="dashboard-order-section" id="studentTrackOrderSection"><div class="dashboard-section-heading"><div><h2>Track an order</h2><p>Enter your order ID to see its current status, progress and updates.</p></div></div><form id="studentTrackForm" class="form-card"><label for="studentTrackId">Order ID</label><input id="studentTrackId" name="orderId" type="text" maxlength="100" placeholder="Enter your order ID" required><button type="submit" class="primary-button">Track order</button><div id="studentTrackResult" aria-live="polite"></div></form></section>
+        <section class="dashboard-order-section" id="studentReceiptsArchive" aria-label="Paid receipt archive"><div class="dashboard-section-heading"><div><span class="eyebrow">PAYMENT HISTORY</span><h2>Your receipts</h2><p>Download or print receipts for previously confirmed payments.</p></div></div><div id="studentReceiptsList"><p class="muted">Loading your receipts…</p></div></section>
         <section class="dashboard-order-section" id="student-current-orders" aria-live="polite"><div class="dashboard-section-heading"><div><h2>Current orders</h2><p>Only active orders and the brief post-delivery feedback window appear here.</p><p id="studentOrdersSyncStatus" class="tiny muted" role="status">Order updates are on · checking automatically</p></div><span class="count-pill">${studentOrders.length}</span></div>
         ${studentOrders.length
           ? `<div class="order-list">${studentOrders.map(renderOrderCard).join("")}</div>`
@@ -2321,6 +2324,20 @@ async function loadDashboard(automatic = false) {
         }
       };
       loadStudentBankAccounts();
+      api("/api/student/receipts", { cache: "no-store" }).then(result => {
+        const list = $("#studentReceiptsList");
+        if (!list) return;
+        const receipts = Array.isArray(result.receipts) ? result.receipts : [];
+        list.innerHTML = receipts.length ? '<div class="order-list">' + receipts.map(receipt =>
+          '<article class="order-card"><div class="order-top"><div><span class="eyebrow">PAID RECEIPT</span><h3>' + escapeHtml(receipt.orderNumber || receipt.orderId) + '</h3></div><span class="status">PAID</span></div>' +
+          '<p>' + escapeHtml(receipt.merchantName) + '</p><p>Total: <strong>' + money(receipt.total) + '</strong> · ' + escapeHtml(receipt.paymentMethod) + '</p>' +
+          '<p class="tiny muted">' + escapeHtml(receipt.paidAt ? new Date(receipt.paidAt).toLocaleString() : "Payment date unavailable") + '</p>' +
+          '<a class="primary-button" href="/api/orders/' + encodeURIComponent(receipt.orderId) + '/receipt" target="_blank" rel="noopener noreferrer" style="display:inline-flex;text-decoration:none">Download receipt ↗</a></article>'
+        ).join("") + '</div>' : '<div class="empty-state compact-empty">Your confirmed payment receipts will appear here.</div>';
+      }).catch(error => {
+        const list = $("#studentReceiptsList");
+        if (list) list.innerHTML = '<p class="error">' + escapeHtml(error.message || "Could not load receipts.") + '</p>';
+      });
       $("#refreshStudentBankAccounts")?.addEventListener("click", loadStudentBankAccounts);
       api("/api/student/community-stats", { cache: "no-store" }).then(stats => {
         const total = $("#studentCommunityTotal");

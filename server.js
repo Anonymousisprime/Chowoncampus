@@ -3215,8 +3215,10 @@ app.post("/api/superadmin/foodback-orders/:id/review", requireSuperAdmin, (req, 
   if (order.status !== "Awaiting admin approval") return res.status(409).json({ error: "This FoodBack order has already been reviewed." });
   const now = new Date().toISOString();
   if (decision === "approve") {
+    if (!order.orderNumber) order.orderNumber = `COC-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     order.status = "Confirmed";
     order.paymentStatus = "Paid — FoodBack approved";
+    order.paidAt = now;
     order.approvedBy = req.account.username;
     order.approvedAt = now;
     order.updatedAt = now;

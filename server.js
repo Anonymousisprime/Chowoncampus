@@ -7,6 +7,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { createSessionRecord, readLiveSession, createRateLimiter, applySecurityHeaders, sameOriginGuard, tokenFromCookieHeader } = require("./lib/ai-pay-security");
 const { createAiPayRepository } = require("./lib/ai-pay-repository");
+const { inspectOrderForAiPay } = require("./lib/ai-pay-order-readiness");
 
 const { Pool } = require("pg");
 const webPush = require("web-push");
@@ -6299,6 +6300,32 @@ app.use((req, res, next) => {
     } catch (error) {
       console.error("AI Pay security status check failed:", error.message || error);
       return res.status(503).json({ available: false, liveTransferEnabled: false, error: "AI Pay status is temporarily unavailable." });
+    }
+  });
+
+  // Read-only inspection of the existing order record; never creates an allocation or payout request.
+  app.get("/api/superadmin/ai-pay/order-readiness/:orderId", requireSuperAdmin, (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    const orderId = String(req.params.orderId || "").trim();
+    if (!orderId || orderId.length > 120) {
+      return res.status(400).json({ error: "A valid order ID is required.", liveTransferEnabled: false });
+    }
+    try {
+      const order = readOrders().find(item => String(item?.id || "") === orderId) || null;
+      const readiness = inspectOrderForAiPay(order);
+      return res.status(order ? 200 : 404).json({
+        orderFound: Boolean(order),
+        readiness,
+        liveTransferEnabled: false,
+        requestSubmissionEnabled: false
+      });
+    } catch (error) {
+      console.error("AI Pay order readiness inspection failed:", error.message || error);
+      return res.status(503).json({
+        error: "Order readiness is temporarily unavailable.",
+        liveTransferEnabled: false,
+        requestSubmissionEnabled: false
+      });
     }
   });
 

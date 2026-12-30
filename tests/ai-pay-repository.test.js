@@ -180,3 +180,23 @@ test("beneficiary rejection only updates a pending inactive version", async () =
   assert.ok(update.sql.includes("verification_status = 'pending'"));
   assert.ok(update.sql.includes("is_active = FALSE"));
 });
+
+
+test("beneficiary listing excludes encrypted account payload and fingerprint", async () => {
+  const calls = [];
+  const pool = {
+    async query(sql, values) {
+      calls.push({ sql: String(sql), values });
+      return { rows: [{ id: "BEN-1", merchant_type: "restaurant", version: 1, bank_name: "Example Bank", verification_status: "approved", is_active: true }] };
+    },
+    async connect() { throw new Error("not expected"); }
+  };
+  const repo = createAiPayRepository(pool);
+  const rows = await repo.listBeneficiaries({ merchantType: "restaurant", status: "approved", limit: 10 });
+  assert.equal(rows[0].id, "BEN-1");
+  const query = calls[0].sql;
+  assert.ok(query.includes("bank_name"));
+  assert.equal(query.includes("encrypted_account_payload"), false);
+  assert.equal(query.includes("account_fingerprint"), false);
+  assert.deepEqual(calls[0].values, ["restaurant", "approved", 10]);
+});

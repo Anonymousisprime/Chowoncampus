@@ -5,7 +5,7 @@ const express = require("express");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { createSessionRecord, readLiveSession, createRateLimiter, applySecurityHeaders, tokenFromCookieHeader } = require("./lib/ai-pay-security");
+const { createSessionRecord, readLiveSession, createRateLimiter, applySecurityHeaders, sameOriginGuard, tokenFromCookieHeader } = require("./lib/ai-pay-security");
 
 const { Pool } = require("pg");
 const webPush = require("web-push");
@@ -248,6 +248,7 @@ app.disable("x-powered-by");
 // throttling uses the client address supplied by the platform proxy.
 if (process.env.RENDER_SERVICE_ID) app.set("trust proxy", 1);
 app.use(applySecurityHeaders);
+app.use(sameOriginGuard(String(process.env.COC_ALLOWED_ORIGINS || "").split(",").map(value => value.trim()).filter(Boolean)));
 const staffLoginRateLimit = createRateLimiter({
   windowMs: 15 * 60 * 1000, max: 8,
   keyGenerator: req => (req.ip || "unknown") + ":" + String(req.body.username || "").trim().toLowerCase().slice(0, 120),

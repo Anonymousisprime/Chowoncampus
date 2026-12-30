@@ -112,3 +112,22 @@ test("an allocation with an existing payout request cannot pass readiness", () =
   assert.equal(result.eligibleForRequest, false);
   assert.ok(result.blockers.includes("payout_request_already_exists"));
 });
+
+
+test("collection currency must match every merchant allocation", () => {
+  const result = inspectOrderForAiPay({
+    id: "ORD-7", assignedAgentId: "AG-1", status: "Paid",
+    aiPayAllocations: [{
+      id: "ALLOC-7", merchantType: "restaurant", merchantId: "REST-7",
+      payableAmountMinor: 10000, currency: "USD", calculationVersion: "v1",
+      allocationStatus: "ready", beneficiaryApproved: true
+    }],
+    aiPayCollectionEvidence: {
+      status: "confirmed", providerVerified: true, provider: "test",
+      providerTransactionId: "TX-7", providerEventId: "EV-7",
+      evidenceDigest: "sha256:test", verifiedAt: "2026-12-30T10:00:00.000Z",
+      currency: "NGN"
+    }
+  });
+  assert.ok(result.blockers.includes("collection_currency_mismatch"));
+});

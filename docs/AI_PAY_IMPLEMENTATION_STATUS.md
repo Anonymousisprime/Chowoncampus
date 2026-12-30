@@ -113,3 +113,17 @@ The existing bank-transfer flow is based on a student receipt and merchant-side 
 - This work has not yet been verified by a completed GitHub Actions run. The customer receipt endpoint is code on the feature branch and is not live until the PR is reviewed, merged, and deployed.
 - Added authenticated `GET /api/student/receipts` to list up to 100 of the signed-in student's own confirmed payment receipts, plus a dashboard receipt archive so completed orders remain accessible after leaving the active-order list. FoodBack receipts use the admin approval timestamp when the order has no separate `paidAt` value.
 - FoodBack approval now assigns the public order number and records `paidAt` at the point the Ultimate Admin approves the FoodBack payment, so the same confirmed-payment receipt flow has the required reference and timestamp.
+
+
+## Provider evidence and reconciliation contract (2026-12-30)
+
+- `lib/ai-pay-provider-contract.js` defines a provider-neutral webhook evidence contract. A selected provider adapter must verify the signature against the exact raw webhook bytes before parsing.
+- Normalized evidence requires a unique provider event ID, provider reference, integer minor-unit amount, three-letter currency, beneficiary fingerprint, provider status, and valid event timestamp.
+- Evidence is compared against the stored request and transfer intent. Amount, currency, reference, beneficiary, transfer ID, and event ordering mismatches fail closed.
+- Matching evidence is explicitly evidence only: `settleRequest: false`. This module has no transfer-initiation method and cannot mark a request paid.
+- `migrations/20261230_ai_pay_provider_events.sql` adds an append-only provider-event inbox with unique provider event IDs and verified-signature metadata. Apply it only after the two existing AI Pay migrations, in staging first.
+- The Security Status endpoint now reports whether the provider event inbox exists and distinguishes a provider evidence contract from an actual provider connection.
+
+Still not connected: no provider has been selected or onboarded; no official SDK adapter, account-name enquiry, collection verification, transfer-status API, signed webhook route, background reconciliation worker, or transfer initiation exists. No provider credentials are configured. The provider event migration has not been applied. The contract tests are source-level checks until GitHub Actions completes.
+
+A real provider connection requires the authorized adult business representative to select and onboard the provider, approve the business/funds-flow model, and configure credentials through the hosting provider's protected secret settings—not chat or source control. After the provider is selected, implement its official signature format and status APIs in a provider-specific adapter and validate them in that provider's sandbox.

@@ -6476,14 +6476,40 @@ app.use((req, res, next) => {
     if (String(order.assignedAgentId || "") !== String(req.account.agentId || "")) {
       return res.status(403).json({ error: "You can inspect only orders assigned to your agent account.", requestSubmissionEnabled: false, liveTransferEnabled: false });
     }
-    const readiness = inspectOrderForAiPay(order);
-    return res.json({
-      orderFound: true,
-      orderId,
-      readiness,
-      requestSubmissionEnabled: false,
-      liveTransferEnabled: false,
-      message: "Readiness check only. No payout request was submitted."
+    if (!aiPayRepository) {
+      return res.status(503).json({
+        orderFound: true,
+        orderId,
+        error: "AI Pay database storage is not configured. Persisted allocations and payment evidence cannot be checked.",
+        readiness: { eligibleForRequest: false, blockers: ["ai_pay_database_unavailable"], allocationCount: 0, merchantCount: 0, collectionConfirmed: false },
+        requestSubmissionEnabled: false,
+        liveTransferEnabled: false
+      });
+    }
+    (async () => {
+      const persisted = await aiPayRepository.getOrderReadinessData({ orderId });
+      const readiness = inspectOrderForAiPay({
+        ...order,
+        aiPayAllocations: persisted.allocations,
+        aiPayCollectionEvidence: persisted.collectionEvidence
+      });
+      return res.json({
+        orderFound: true,
+        orderId,
+        readiness,
+        requestSubmissionEnabled: false,
+        liveTransferEnabled: false,
+        message: readiness.eligibleForRequest
+          ? "Readiness checks passed. Request submission remains disabled pending the remaining approval and provider controls."
+          : "Readiness check only. Resolve the listed blockers. No payout request was submitted."
+      });
+    })().catch(error => {
+      console.error("AI Pay persisted order readiness failed:", error.message || error);
+      return res.status(503).json({
+        error: "Persisted AI Pay readiness records are not available. No payment action was performed.",
+        requestSubmissionEnabled: false,
+        liveTransferEnabled: false
+      });
     });
   });
 

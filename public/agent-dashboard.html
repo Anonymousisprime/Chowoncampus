@@ -260,7 +260,7 @@ $("#agentNotificationsList").addEventListener("click",async e=>{
 });
 
 function formatAiPayStatus(value){
-  return String(value||"submitted").replace(/_/g," ").replace(/\\b\\w/g,c=>c.toUpperCase());
+  return String(value||"submitted").replace(/_/g," ").replace(/\b\w/g,c=>c.toUpperCase());
 }
 function formatAiPayMoney(minor,currency){
   const amount=Number(minor);
@@ -268,19 +268,22 @@ function formatAiPayMoney(minor,currency){
   try{return new Intl.NumberFormat("en-NG",{style:"currency",currency:currency||"NGN",minimumFractionDigits:2,maximumFractionDigits:2}).format(amount/100)}
   catch(_){return (currency||"NGN")+" "+(amount/100).toFixed(2)}
 }
-async function loadAgentAiPayRequests(){
+async function loadAgentAiPayRequests(force=false){
   const status=$("#aiPayAgentStatus"),list=$("#aiPayAgentRequests");
   if(!status||!list)return;
+  if(status.dataset.loaded==="true"&&!force)return;
   status.className="status";status.textContent="Loading AI Pay request history…";
   try{
     const data=await api("/api/agent/ai-pay/requests?limit=25");
     const requests=Array.isArray(data.requests)?data.requests:[];
     status.textContent=requests.length?"Showing "+requests.length+" request(s) assigned to your agent account.":"No AI Pay requests have been recorded for your account.";
+    status.dataset.loaded="true";
     list.innerHTML=requests.length?requests.map(item=>'<article class="order"><div class="row"><strong>Request '+esc(item.id)+'</strong><span class="pill">'+esc(formatAiPayStatus(item.status))+'</span></div><div class="details">Order: '+esc(item.order_id||"—")+'<br>Merchant: '+esc(item.merchant_type||"merchant")+' · '+esc(item.merchant_id||"—")+'<br>Recorded amount: '+esc(formatAiPayMoney(item.amount_minor,item.currency))+'<br>Submitted: '+esc(item.created_at?new Date(item.created_at).toLocaleString():"—")+'<br>Updated: '+esc(item.updated_at?new Date(item.updated_at).toLocaleString():"—")+'</div><p class="muted">Live transfer: disabled. This status is not proof that a merchant has been paid.</p></article>').join(""):'<div class="empty">No AI Pay request history yet.</div>';
   }catch(error){
     status.className="status error";
     status.textContent=error.message||"AI Pay request history is not available.";
     list.innerHTML='<div class="empty">Request history could not be loaded. No payment action was performed.</div>';
+    status.dataset.loaded="true";
   }
 }
 $("#aiPayReadinessForm").addEventListener("submit",async event=>{

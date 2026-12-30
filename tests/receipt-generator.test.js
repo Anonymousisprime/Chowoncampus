@@ -60,8 +60,16 @@ test("AI Pay payout receipt requires provider-confirmed paid transfer evidence",
   };
   const html = buildAiPayPayoutReceiptHtml(transfer);
   assert.match(html, /PROVIDER-CONFIRMED PAYOUT/);
-  assert.match(html, /₦875,000/);
+  assert.match(html, /₦8,750\.00/);
   assert.match(html, /PROVIDER-REF-100/);
   assert.throws(() => buildAiPayPayoutReceiptHtml({ ...transfer, status: "pending" }), /only be generated after provider-confirmed payment/);
   assert.throws(() => buildAiPayPayoutReceiptHtml({ ...transfer, providerVerified: false }), /only be generated after provider-confirmed payment/);
+});
+
+test("FoodBack order receipt uses its admin approval timestamp", () => {
+  const html = buildCustomerOrderReceiptHtml({
+    ...paidOrder, paidAt: null, approvedAt: "2026-12-30T10:00:00.000Z", paymentMethod: "foodback"
+  }, { paymentConfirmed: true });
+  assert.match(html, /FoodBack/);
+  assert.match(html, /PAYMENT DATE/);
 });

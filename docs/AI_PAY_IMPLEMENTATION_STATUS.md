@@ -127,3 +127,13 @@ The existing bank-transfer flow is based on a student receipt and merchant-side 
 Still not connected: no provider has been selected or onboarded; no official SDK adapter, account-name enquiry, collection verification, transfer-status API, signed webhook route, background reconciliation worker, or transfer initiation exists. No provider credentials are configured. The provider event migration has not been applied. The contract tests are source-level checks until GitHub Actions completes.
 
 A real provider connection requires the authorized adult business representative to select and onboard the provider, approve the business/funds-flow model, and configure credentials through the hosting provider's protected secret settings—not chat or source control. After the provider is selected, implement its official signature format and status APIs in a provider-specific adapter and validate them in that provider's sandbox.
+
+## Provider-neutral Ultimate Admin review policy (2026-12-30)
+
+- Added `lib/ai-pay-approval-policy.js` with a deterministic dual-review rule: two distinct Ultimate Admin identities must approve a request before it can move beyond the review gate.
+- A reviewer cannot be the requesting agent; a non-Ultimate Admin is rejected; duplicate reviewer decisions and non-reviewable request states fail closed.
+- A rejection requires a reason code and blocks later approvals.
+- Even after two approvals, the result is only `approved_for_next_safety_checks`. The policy explicitly returns `payoutAuthorized: false`; it does not initiate, submit, or settle a transfer.
+- Added tests for independent reviewers, self-review prevention, role checks, rejection reasons, duplicate decisions, and fail-closed states.
+
+This is a tested policy module only. It is not yet connected to database persistence or an HTTP/dashboard action. Do not expose review actions until durable decision storage, audit writes, privileged step-up authentication, and an independent security review are implemented. No payment provider is required for this work, and no provider has been added.

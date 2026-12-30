@@ -105,3 +105,78 @@ test("agent request listing is scoped by agent id in parameterized SQL", async (
   assert.ok(query.sql.includes("agent_id = $1"));
   assert.deepEqual(query.values, ["AG-1", 25]);
 });
+
+
+test("pending beneficiary creation stores encrypted payload and does not activate it", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql: String(sql), values });
+      if (String(sql).includes("latest_version")) return { rows: [{ latest_version: 4 }] };
+      if (String(sql).includes("INSERT INTO coc_ai_pay_beneficiaries")) {
+        return { rows: [{ id: "BEN-5", version: 5, verification_status: "pending", is_active: false }] };
+      }
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const pool = { async connect() { return client; } };
+  const repo = createAiPayRepository(pool);
+  const result = await repo.createPendingBeneficiary({
+    merchantType: "restaurant", merchantId: "REST-1", bankCode: "000",
+    bankName: "Example Bank", encryptedAccountPayload: "enc:v1:ciphertext",
+    accountFingerprint: "hmac:fingerprint", createdBy: "admin"
+  });
+  assert.equal(result.version, 5);
+  assert.equal(result.is_active, false);
+  assert.equal(result.verification_status, "pending");
+  assert.ok(calls.some(call => call.sql.includes("pg_advisory_xact_lock")));
+  const insert = calls.find(call => call.sql.includes("INSERT INTO coc_ai_pay_beneficiaries"));
+  assert.equal(insert.values[5], "enc:v1:ciphertext");
+});
+
+test("beneficiary approval deactivates old version and activates pending version atomically", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql: String(sql), values });
+      if (String(sql).includes("SELECT id, merchant_type, merchant_id, version")) {
+        return { rows: [{ id: "BEN-2", merchant_type: "restaurant", merchant_id: "REST-1", version: 2, verification_status: "pending", is_active: false }] };
+      }
+      if (String(sql).includes("UPDATE coc_ai_pay_beneficiaries") && String(sql).includes("verification_status = 'approved'")) {
+        return { rows: [{ id: "BEN-2", version: 2, verification_status: "approved", is_active: true }] };
+      }
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const pool = { async connect() { return client; } };
+  const repo = createAiPayRepository(pool);
+  const result = await repo.approveBeneficiary({ beneficiaryId: "BEN-2", reviewerId: "ultimate-admin" });
+  assert.equal(result.is_active, true);
+  assert.ok(calls.some(call => call.sql.includes("is_active = FALSE") && call.sql.includes("WHERE merchant_type")));
+  assert.ok(calls.some(call => call.sql.includes("pg_advisory_xact_lock")));
+  assert.ok(calls.some(call => call.sql.trim() === "COMMIT"));
+  assert.ok(calls.some(call => call.sql.includes("ai_pay_beneficiary_approved_and_activated")));
+});
+
+test("beneficiary rejection only updates a pending inactive version", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql: String(sql), values });
+      if (String(sql).includes("UPDATE coc_ai_pay_beneficiaries") && String(sql).includes("verification_status = 'rejected'")) {
+        return { rows: [{ id: "BEN-3", merchant_type: "restaurant", merchant_id: "REST-1", version: 3 }] };
+      }
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const pool = { async connect() { return client; } };
+  const repo = createAiPayRepository(pool);
+  const result = await repo.rejectBeneficiary({ beneficiaryId: "BEN-3", reviewerId: "ultimate-admin", reasonCode: "details_unverified" });
+  assert.equal(result.id, "BEN-3");
+  const update = calls.find(call => call.sql.includes("verification_status = 'rejected'"));
+  assert.ok(update.sql.includes("verification_status = 'pending'"));
+  assert.ok(update.sql.includes("is_active = FALSE"));
+});

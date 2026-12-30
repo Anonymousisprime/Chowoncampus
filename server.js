@@ -2876,6 +2876,29 @@ app.get("/api/orders/:id/receipt", requireRole("student"), (req, res) => {
   }
 });
 
+// Students can revisit their own paid receipts after an order leaves the active dashboard.
+app.get("/api/student/receipts", requireRole("student"), (req, res) => {
+  try {
+    const receipts = readOrders()
+      .filter(order => String(order.customerPhone) === String(req.account.username) && isVerifiedOrderPayment(order))
+      .sort((a, b) => Date.parse(b.paidAt || b.approvedAt || b.createdAt || 0) - Date.parse(a.paidAt || a.approvedAt || a.createdAt || 0))
+      .slice(0, 100)
+      .map(order => ({
+        orderId: order.id,
+        orderNumber: order.orderNumber || null,
+        merchantName: order.restaurantName || "Campus merchant",
+        paidAt: order.paidAt || order.approvedAt || null,
+        total: Number(order.total) || 0,
+        paymentMethod: order.paymentMethod === "foodback" ? "FoodBack" : "Bank transfer"
+      }));
+    res.set("Cache-Control", "no-store, private");
+    return res.json({ receipts });
+  } catch (error) {
+    console.error("Student receipt archive lookup failed:", error.message || error);
+    return res.status(503).json({ error: "Your receipt archive is temporarily unavailable." });
+  }
+});
+
 // Ratings are stored on completed orders, so each order can only be reviewed once.
 app.post("/api/orders/:id/rating", requireRole("student"), (req, res) => {
   const orders = readOrders();

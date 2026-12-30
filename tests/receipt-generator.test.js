@@ -51,3 +51,17 @@ test("rejects invalid line items and missing payment metadata", () => {
   assert.throws(() => buildCustomerOrderReceiptHtml({ ...paidOrder, items: [{ name: "Rice", qty: 0, price: 200 } ] }, { paymentConfirmed: true }), /line item values are invalid/);
 });
 
+test("AI Pay payout receipt requires provider-confirmed paid transfer evidence", () => {
+  const { buildAiPayPayoutReceiptHtml } = require("../lib/receipt-generator");
+  const transfer = {
+    id: "TR-100", status: "paid", providerVerified: true,
+    providerTransactionId: "PROVIDER-REF-100", paidAt: "2026-12-30T10:00:00.000Z",
+    merchantName: "Campus Kitchen", amountMinor: 875000
+  };
+  const html = buildAiPayPayoutReceiptHtml(transfer);
+  assert.match(html, /PROVIDER-CONFIRMED PAYOUT/);
+  assert.match(html, /₦875,000/);
+  assert.match(html, /PROVIDER-REF-100/);
+  assert.throws(() => buildAiPayPayoutReceiptHtml({ ...transfer, status: "pending" }), /only be generated after provider-confirmed payment/);
+  assert.throws(() => buildAiPayPayoutReceiptHtml({ ...transfer, providerVerified: false }), /only be generated after provider-confirmed payment/);
+});

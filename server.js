@@ -6298,6 +6298,28 @@ app.use((req, res, next) => {
     }
   });
 
+  app.get("/api/superadmin/ai-pay/beneficiaries", requireSuperAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    if (!aiPayRepository) return res.status(503).json({ error: "AI Pay database storage is not configured." });
+    try {
+      const status = req.query.status ? String(req.query.status) : null;
+      const merchantType = req.query.merchantType ? String(req.query.merchantType) : null;
+      const merchantId = req.query.merchantId ? String(req.query.merchantId) : null;
+      const beneficiaries = await aiPayRepository.listBeneficiaries({
+        status, merchantType, merchantId,
+        limit: Math.min(200, Math.max(1, Number.parseInt(req.query.limit, 10) || 100))
+      });
+      return res.json({
+        beneficiaries,
+        sensitiveAccountDataIncluded: false,
+        message: "Only beneficiary review metadata is returned. Encrypted account payloads and fingerprints are never exposed by this endpoint."
+      });
+    } catch (error) {
+      console.error("AI Pay beneficiary metadata list failed:", error.message || error);
+      return res.status(503).json({ error: "AI Pay beneficiary metadata is not available." });
+    }
+  });
+
   app.get("/api/superadmin/ai-pay/requests", requireSuperAdmin, async (req, res) => {
     res.set("Cache-Control", "no-store, private");
     if (!aiPayRepository) return res.status(503).json({ error: "AI Pay database storage is not configured.", liveTransferEnabled: false });

@@ -295,7 +295,7 @@ $("#aiPayReadinessForm").addEventListener("submit",async event=>{
   try{
     const data=await api("/api/agent/ai-pay/order-readiness/"+encodeURIComponent(orderId));
     const readiness=data.readiness||{},blockers=Array.isArray(readiness.blockers)?readiness.blockers:[];
-    result.innerHTML='<div class="details"><strong>Order '+esc(data.orderId)+'</strong><p><span class="pill off">Not eligible for request submission</span></p><p>'+esc(readiness.message||data.message||"Readiness check completed.")+'</p>'+(blockers.length?'<strong>What is missing:</strong><ul>'+blockers.map(code=>'<li>'+esc(String(code).replace(/_/g," "))+'</li>').join("")+'</ul>':'<p>No blockers were returned, but request submission is still disabled until the full approval workflow is available.</p>')+'<p class="muted">Request submitted: No · Transfer initiated: No</p></div>';
+    result.innerHTML='<div class="details"><strong>Order '+esc(data.orderId)+'</strong><p><span class="pill off">'+(readiness.eligibleForRequest?'Checks passed · submission disabled':'Not eligible for request submission')+'</span></p><p>'+esc(readiness.message||data.message||"Readiness check completed.")+'</p>'+(blockers.length?'<strong>What is missing:</strong><ul>'+blockers.map(code=>'<li>'+esc(String(code).replace(/_/g," "))+'</li>').join("")+'</ul>':'<p>No blockers were returned, but request submission is still disabled until the full approval workflow is available.</p>')+'<p class="muted">Request submitted: No · Transfer initiated: No</p></div>';
     status.textContent="Readiness check completed. No request or transfer was created.";
   }catch(error){
     status.className="status error";status.textContent=error.message||"Could not check this order.";

@@ -74,3 +74,12 @@ A read-only `GET /api/superadmin/ai-pay/beneficiaries` endpoint now returns vers
 Inspection of the current `POST /api/orders` implementation shows that each order currently stores one `restaurantId`/merchant record and one `items` array. There is no persisted per-merchant allocation collection, no `payableAmountMinor` allocation field, and no trusted `collectionConfirmed` / `collectionConfirmedAt` field. Agent assignment is stored separately as `assignedAgentId`.
 
 The existing bank-transfer flow is based on a student receipt and merchant-side payment verification. That is not interchangeable with a verified customer-funds collection event for the proposed agent-to-merchant payout flow. Therefore, do not derive merchant payout amounts from the order total, do not treat a submitted receipt as confirmed collection, and do not enable AI Pay request submission from the current order record. The order/allocation and collection-ledger design must be agreed and implemented before the eligibility evaluator can be connected to live order data.
+
+
+## Allocation and collection schema foundation (2026-12-30)
+
+- Added `migrations/20261230_ai_pay_allocations_and_collection.sql` with a separate per-order/per-merchant allocation table and provider collection-evidence table.
+- Added `docs/AI_PAY_ALLOCATION_AND_COLLECTION.md` documenting the required versioned merchant-payable formula and trusted collection-verification boundary.
+- The allocation schema stores merchant payable amounts in minor units, a calculation-policy version, and a calculation snapshot. It deliberately does not derive merchant payout from the customer's total.
+- Collection evidence requires verification metadata before an event can be marked confirmed. Student receipt uploads and merchant acknowledgements are not platform collection confirmation.
+- These are schema and documentation foundations only. They are not connected to the current JSON-backed order route, have not been applied to a database, and do not enable request submission or transfers.

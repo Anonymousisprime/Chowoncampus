@@ -29,5 +29,7 @@ jobs:
         run: node --check server.js
       - name: Check security module syntax
         run: node --check lib/ai-pay-security.js
+      - name: Check AI Pay core and repository syntax
+        run: node --check lib/ai-pay-core.js && node --check lib/ai-pay-repository.js
       - name: Run automated tests
         run: npm test

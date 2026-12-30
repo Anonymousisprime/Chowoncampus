@@ -248,9 +248,19 @@ app.disable("x-powered-by");
 // throttling uses the client address supplied by the platform proxy.
 if (process.env.RENDER_SERVICE_ID) app.set("trust proxy", 1);
 app.use(applySecurityHeaders);
-const staffLoginRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10, message: "Too many sign-in attempts. Please wait 15 minutes and try again." });
-const studentLoginRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10, message: "Too many sign-in attempts. Please wait 15 minutes and try again." });
-const registrationRateLimit = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, message: "Too many account creation attempts. Please try again later." });
+const staffLoginRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000, max: 8,
+  keyGenerator: req => (req.ip || "unknown") + ":" + String(req.body.username || "").trim().toLowerCase().slice(0, 120),
+  message: "Too many sign-in attempts for this account from this connection. Please wait 15 minutes and try again."
+});
+const staffLoginNetworkLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60, message: "Too many sign-in attempts from this connection. Please wait and try again." });
+const studentLoginRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000, max: 8,
+  keyGenerator: req => (req.ip || "unknown") + ":" + String(req.body.phone || "").trim().slice(0, 40),
+  message: "Too many sign-in attempts for this account from this connection. Please wait 15 minutes and try again."
+});
+const studentLoginNetworkLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 120, message: "Too many sign-in attempts from this connection. Please wait and try again." });
+const registrationRateLimit = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 30, message: "Too many account creation attempts. Please try again later." });
 // Fixed delivery fee for every order.
 const FIXED_DELIVERY_FEE = 300;
 const STUDENT_PAYMENT_FEE_RATE = 0.01;
@@ -1304,7 +1314,7 @@ app.post("/api/student/forgot-password/reset", async (req, res) => {
 });
 
 // Student login is separate from staff/admin login.
-app.post("/api/student/login", studentLoginRateLimit, (req, res) => {
+app.post("/api/student/login", studentLoginRateLimit, studentLoginNetworkLimit, (req, res) => {
   const phone = normalizeNigerianPhone(req.body.phone);
   const password = String(req.body.password || "");
   if (!phone || !password) return res.status(400).json({ error: "Enter a valid phone number and your password." });
@@ -2229,7 +2239,7 @@ app.patch("/api/admin/other-businesses/:id", requireSuperAdmin, (req, res) => {
 
 // Staff login endpoint is used by the separate admin login page and staff accounts.
 // Login
-app.post("/api/login", staffLoginRateLimit, (req, res) => {
+app.post("/api/login", staffLoginRateLimit, staffLoginNetworkLimit, (req, res) => {
   const username = String(req.body.username || "").trim().toLowerCase();
   const password = String(req.body.password || "");
 

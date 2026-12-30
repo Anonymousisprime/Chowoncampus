@@ -5,6 +5,7 @@ const express = require("express");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { createSessionRecord, readLiveSession, createRateLimiter, applySecurityHeaders, tokenFromCookieHeader } = require("./lib/ai-pay-security");
 
 const { Pool } = require("pg");
 const webPush = require("web-push");
@@ -242,6 +243,14 @@ async function start() {
 const app = express();
 const PORT = process.env.PORT || (process.env.RENDER_SERVICE_ID ? 10000 : 3000);
 const IS_PRODUCTION = process.env.NODE_ENV === "production";
+app.disable("x-powered-by");
+// Render terminates TLS at one trusted proxy hop. Keep this explicit so IP-based
+// throttling uses the client address supplied by the platform proxy.
+if (process.env.RENDER_SERVICE_ID) app.set("trust proxy", 1);
+app.use(applySecurityHeaders);
+const staffLoginRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10, message: "Too many sign-in attempts. Please wait 15 minutes and try again." });
+const studentLoginRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10, message: "Too many sign-in attempts. Please wait 15 minutes and try again." });
+const registrationRateLimit = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, message: "Too many account creation attempts. Please try again later." });
 // Fixed delivery fee for every order.
 const FIXED_DELIVERY_FEE = 300;
 const STUDENT_PAYMENT_FEE_RATE = 0.01;
@@ -751,17 +760,8 @@ function safeAccount(account) {
 }
 
 function getSession(req) {
-  const cookies = (req.headers.cookie || "").split(";").map(v => v.trim());
-  const cookie = cookies.find(v => v.startsWith("coc_session="));
-
-  if (!cookie) return null;
-
-  try {
-    const token = decodeURIComponent(cookie.slice("coc_session=".length));
-    return sessions.get(token) || null;
-  } catch {
-    return null;
-  }
+  const token = tokenFromCookieHeader(req.headers.cookie);
+  return readLiveSession(sessions, token);
 }
 
 function requireLogin(req, res, next) {
@@ -1110,7 +1110,7 @@ function setSessionCookie(res, token) {
 }
 
 // Student sign-up: no SMS verification yet. Phone numbers are collected but NOT marked verified.
-app.post("/api/student/register", (req, res) => {
+app.post("/api/student/register", registrationRateLimit, (req, res) => {
   const name = String(req.body.name || "").trim();
   const phone = normalizeNigerianPhone(req.body.phone);
   const password = String(req.body.password || "");
@@ -1141,7 +1141,7 @@ app.post("/api/student/register", (req, res) => {
     saveStudents(students);
     const account = { username: student.phone, role: "student", name: student.name };
     const token = crypto.randomBytes(32).toString("hex");
-    sessions.set(token, account);
+    sessions.set(token, createSessionRecord(account));
     setSessionCookie(res, token);
     res.status(201).json({ account, message: "Account created. Your phone number has not been verified." });
   } catch (error) {
@@ -1304,7 +1304,7 @@ app.post("/api/student/forgot-password/reset", async (req, res) => {
 });
 
 // Student login is separate from staff/admin login.
-app.post("/api/student/login", (req, res) => {
+app.post("/api/student/login", studentLoginRateLimit, (req, res) => {
   const phone = normalizeNigerianPhone(req.body.phone);
   const password = String(req.body.password || "");
   if (!phone || !password) return res.status(400).json({ error: "Enter a valid phone number and your password." });
@@ -1320,7 +1320,7 @@ app.post("/api/student/login", (req, res) => {
     }
     const account = { username: student.phone, role: "student", name: student.name };
     const token = crypto.randomBytes(32).toString("hex");
-    sessions.set(token, account);
+    sessions.set(token, createSessionRecord(account));
     setSessionCookie(res, token);
     res.json({ account });
   } catch (error) {
@@ -2229,7 +2229,7 @@ app.patch("/api/admin/other-businesses/:id", requireSuperAdmin, (req, res) => {
 
 // Staff login endpoint is used by the separate admin login page and staff accounts.
 // Login
-app.post("/api/login", (req, res) => {
+app.post("/api/login", staffLoginRateLimit, (req, res) => {
   const username = String(req.body.username || "").trim().toLowerCase();
   const password = String(req.body.password || "");
 
@@ -2292,7 +2292,7 @@ app.post("/api/login", (req, res) => {
 
   const authenticatedAccount = businessAccount ? { username: businessAccount.username, role: "business", businessId: businessAccount.id, name: businessAccount.name } : account;
   const token = crypto.randomBytes(32).toString("hex");
-  sessions.set(token, safeAccount(authenticatedAccount));
+  sessions.set(token, createSessionRecord(safeAccount(authenticatedAccount)));
 
   res.setHeader(
     "Set-Cookie",

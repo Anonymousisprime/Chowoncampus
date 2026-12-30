@@ -168,3 +168,75 @@ Before enabling live transfers, confirm:
 - No transfer based only on a receipt image or agent assertion.
 - No automatic retry when provider outcome is unknown.
 - No live payout until the provider and funds-flow arrangement are approved and configured.
+
+
+## Agent dashboard experience
+
+Add an **AI Pay** card to the assigned agent's active-order view. It should show:
+- Order ID and restaurant name
+- Amount the system calculated (read-only)
+- Masked approved account ending, for confirmation only
+- Request status and last update
+- A clear next action, such as "Submit payment request" or "Wait for confirmation"
+
+The agent form asks for the order ID and restaurant account number, with bank selection only when required. It must not expose other restaurants' beneficiary details. After submission, show a masked summary and a tracking reference. Do not display provider secrets or full account numbers.
+
+Suggested agent-facing statuses:
+- **Needs verification** — request received and checks are running.
+- **Waiting for payment confirmation** — the provider has not yet confirmed the transfer.
+- **Payment processing** — provider accepted the instruction.
+- **Paid** — provider-confirmed success.
+- **Needs attention** — a mismatch or exception requires support.
+- **Not approved** — request failed a validation rule; show a safe reason and support route.
+
+## Ultimate Admin dashboard experience
+
+Add an **AI Pay Monitor** section with:
+- Today's requested, processing, confirmed, failed and reversed totals
+- Filters for date, restaurant, agent, order and status
+- Parent order with expandable merchant allocations
+- Masked beneficiary details and verified account-name result
+- Provider reference and event history
+- Rule-by-rule validation results
+- Audit timeline showing who or what initiated each action
+
+Admin actions should be limited to safe operations: review a flagged request, pause new payouts, request reconciliation, or open a support case. Admin approval must never override a failed beneficiary match, missing confirmed funds, duplicate lock, or provider restriction. Beneficiary changes stay in the separate merchant-account approval workflow.
+
+## Payment execution safeguards
+
+- Use a database transaction to reserve one payout attempt per merchant allocation before contacting the provider.
+- Enforce a unique idempotency key for each allocation and payout intent.
+- If the provider times out after submission, mark the transfer as **pending_provider_confirmation** and query/reconcile its status. Never send a second transfer merely because the first response was lost.
+- Verify webhook signatures, provider event IDs, amount, currency, destination token/account and reference before changing status.
+- Process webhook events idempotently and retain a safe audit record of duplicates.
+- Keep the order, merchant allocation, payout request and provider transfer IDs linked end-to-end.
+- Apply per-order, per-merchant and daily limits; route unusual patterns to manual review.
+- Provide a kill switch that stops new payout submissions without deleting or altering existing records.
+- Reconcile provider statements/statuses against internal transfer records daily during pilot operation.
+
+## Pilot acceptance tests
+
+The non-live workflow must pass tests for:
+1. Assigned agent submits a valid request for a restaurant on the order.
+2. Unassigned agent is denied.
+3. Agent submits another restaurant's account number and is denied.
+4. Wrong account number, bank or resolved account name is denied.
+5. Client attempts to change the amount; server ignores/rejects it and uses the stored allocation.
+6. Student payment is not provider-confirmed; payout is held.
+7. Duplicate clicks and replayed requests create only one payout intent.
+8. Multi-restaurant order creates separate allocation requests and reports partial settlement accurately.
+9. Cancelled, refunded or disputed order is blocked.
+10. Provider timeout leaves the request pending and does not trigger a blind retry.
+11. Duplicate, invalid-signature and mismatched-amount webhooks do not mark a payout paid.
+12. A confirmed provider success updates the matching allocation and audit trail exactly once.
+13. Ultimate Admin pause blocks new submissions but preserves the existing audit trail.
+14. Agent and merchant users cannot view another agent's requests or unmasked beneficiary details.
+
+## Product decisions still open
+
+- Whether the student collection and merchant payout legs will use one provider or separate providers.
+- Whether every ordinary payout is automatic or some amounts/exception types require Ultimate Admin review.
+- The exact merchant settlement timing and cancellation/refund cut-off.
+- Provider-specific limits, fees, account verification and legal operating model.
+
+These decisions must be confirmed before provider integration. No live money movement is enabled by this design update.

@@ -32,3 +32,15 @@ The current legacy merchant-payment settings still use a single encrypted accoun
 ## Operational boundary
 
 No live transfers are enabled. Agent-entered account information must never replace a stored approved beneficiary. The AI may explain deterministic decisions and flag exceptions, but cannot approve a beneficiary, choose a payout amount, or execute a transfer. Provider credentials and business onboarding must be handled by an authorized adult business representative and kept outside chat and source control.
+
+
+## Read-only API and transactional repository layer (2026-12-30)
+
+- `lib/ai-pay-repository.js` adds PostgreSQL transaction-wrapped request creation, beneficiary revalidation under a row lock, idempotency checks, allowed state transitions, and audit-event writes.
+- Request creation uses serializable transactions and refuses a beneficiary that is no longer approved, active, or the exact merchant/version evaluated by the server.
+- Matching idempotency retries return the existing request; conflicting retries are rejected.
+- The repository provides parameterized, agent-scoped request listing and audit timeline reads.
+- `server.js` now exposes Ultimate Admin read-only schema/readiness and request/audit endpoints, plus an agent-scoped request-history endpoint. All responses explicitly keep live transfers disabled. The endpoints return an unavailable response until the required database tables exist.
+- `tests/ai-pay-repository.test.js` covers transaction boundaries, beneficiary revalidation, idempotency, conflicts, audit writes, and agent-scoped queries. The GitHub Actions workflow now syntax-checks both AI Pay modules.
+
+These endpoints are read-only. There is still no endpoint to submit a new AI Pay request or approve/execute a transfer. The request repository is not proof of production readiness until the migration is reviewed/applied and the full CI suite passes. The existing order data model has not yet been mapped to a verified multi-merchant allocation structure, so no request-creation route has been connected.

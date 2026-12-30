@@ -164,3 +164,12 @@ Apply the new review migration only after the existing AI Pay foundation, alloca
 - The tracker displays stored request IDs, order IDs, merchant identity, amount, status, and timestamps from the agent-scoped request-list endpoint. It explicitly labels live transfers as disabled and warns that request status is not proof of merchant payment.
 - The agent dashboard does not collect restaurant account numbers yet. The secure active-beneficiary comparison path is not wired to the approved versioned beneficiary record, so collecting account details now would be premature. Do not send bank details in chat.
 - The order-readiness form is a check only. It cannot submit a payout request, choose an amount, or initiate a transfer. The current legacy order/payment model still lacks verified allocations and provider-confirmed collection evidence.
+
+
+## Persisted AI Pay readiness verification (2026-12-30)
+
+- The agent order-readiness endpoint now checks the persisted allocation, approved active merchant beneficiary metadata, existing request, and collection evidence rather than trusting order JSON fields for payout data.
+- Collection readiness requires a matching append-only provider event with a verified signature, paid status, matching provider reference, amount, and currency. Receipt uploads and merchant acknowledgements cannot satisfy this check.
+- Allocation readiness requires the database allocation status to be `ready`, a valid server-persisted payable amount/calculation version, and an active approved beneficiary for that merchant.
+- Existing payout requests block duplicate readiness. The query never returns encrypted bank-account payloads or account fingerprints.
+- Even when these checks pass, request submission and live transfers remain disabled pending the remaining approval and provider controls.

@@ -7,6 +7,7 @@ const {
   createSessionRecord,
   readLiveSession,
   createRateLimiter,
+  sameOriginGuard,
   tokenFromCookieHeader
 } = require("../lib/ai-pay-security");
 
@@ -56,4 +57,32 @@ test("session cookie parser accepts only a 64-character hex token", () => {
   assert.equal(tokenFromCookieHeader("other=x; coc_session=" + token), token);
   assert.equal(tokenFromCookieHeader("coc_session=not-a-token"), null);
   assert.equal(tokenFromCookieHeader(""), null);
+});
+
+test("same-origin guard accepts same-origin state changes", () => {
+  const guard = sameOriginGuard([]);
+  const req = { method: "POST", headers: { origin: "https://coc.example" }, secure: true, get: () => "coc.example" };
+  let passed = false;
+  guard(req, { status() { throw new Error("unexpected rejection"); } }, () => { passed = true; });
+  assert.equal(passed, true);
+});
+
+test("same-origin guard rejects cross-origin state changes", () => {
+  const guard = sameOriginGuard([]);
+  const req = { method: "POST", headers: { origin: "https://attacker.example" }, secure: true, get: () => "coc.example" };
+  let statusCode = 0;
+  let payload;
+  guard(req, { status(code) { statusCode = code; return this; }, json(value) { payload = value; } }, () => {
+    throw new Error("cross-origin request should not pass");
+  });
+  assert.equal(statusCode, 403);
+  assert.match(payload.error, /Cross-origin/);
+});
+
+test("same-origin guard permits configured trusted origins", () => {
+  const guard = sameOriginGuard(["https://admin.example"]);
+  const req = { method: "PATCH", headers: { origin: "https://admin.example" }, secure: true, get: () => "coc.example" };
+  let passed = false;
+  guard(req, { status() { throw new Error("unexpected rejection"); } }, () => { passed = true; });
+  assert.equal(passed, true);
 });

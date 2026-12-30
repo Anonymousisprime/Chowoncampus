@@ -296,3 +296,38 @@ Every action requires an authenticated Ultimate Admin session and must be record
 - AI cannot invent or modify bank details.
 - No full account numbers, API keys, PINs, OTPs, passwords or bank login credentials in AI prompts, client logs or ordinary audit metadata.
 - The backend uses the approved beneficiary ID and stored encrypted/tokenized details for the payout; it does not trust the agent's submitted account number as the transfer destination.
+
+## Repository implementation audit (2026-12-30)
+
+The existing application already has a useful merchant bank-account approval foundation:
+
+- Ultimate Admin access is enforced server-side through the existing `requireSuperAdmin` middleware.
+- The existing DirectPay control centre is `public/directpay-admin.html`.
+- `GET /api/superadmin/merchant-payment-accounts` lists restaurant and other-business bank-account profiles for Ultimate Admin.
+- `POST /api/superadmin/merchant-payment-accounts/:type/:id/review` approves or rejects a submitted account and records review history.
+- Merchant bank details are encrypted before storage, and the admin listing uses masked account details.
+- Merchant users currently submit bank details through `PUT /api/merchant/payment-settings`; those details are marked pending for Ultimate Admin review.
+
+### Important implementation gap before adding admin-managed beneficiary entry
+
+The current legacy merchant payment settings use one encrypted account field and one status field per merchant. A new submission replaces the previous encrypted value and changes the status to pending. That is not sufficient for the versioned beneficiary workflow specified above: a merchant's currently approved account must remain active while a replacement account is pending review.
+
+Therefore, do not simply add an Ultimate Admin form that writes to the legacy fields. First introduce a versioned beneficiary store (or a safe migration of the existing settings) with:
+- one active approved beneficiary version per merchant;
+- separately stored pending replacement versions;
+- immutable approval/rejection history;
+- encrypted account details and masked read models;
+- a transaction-safe activation step that changes the active version only after verification and approval.
+
+The student checkout account lookup must continue to resolve only the active approved version. The existing DirectPay admin page can then become the entry point for the distinct AI Pay Settings spaces: Approved Merchant Accounts, Pending Verification, Suspended Accounts, Account Change History, and AI Pay Provider Status.
+
+### Safe implementation order
+
+1. Add versioned beneficiary storage and migration tests while preserving current checkout behavior.
+2. Add Ultimate Admin create/verify/approve/reject/suspend/replace endpoints with audit events.
+3. Update DirectPay admin UI to show the five separate spaces and allow authorized admin entry of a new pending beneficiary version.
+4. Add agent AI Pay request records and a non-live request workflow, enforcing assigned-agent and order ownership checks.
+5. Add automated tests for account replacement, pending/approved isolation, masked responses, role access, and duplicate requests.
+6. Only after provider and legal operating arrangements are confirmed, implement provider execution behind a disabled-by-default adapter.
+
+No production bank transfer functionality is enabled by this audit.

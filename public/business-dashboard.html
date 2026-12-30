@@ -1,6 +1,18 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#176b45"><title>Business Portal | ChowOnCampus</title><style>
 body{margin:0;background:#f3f7f4;color:#163426;font-family:Inter,system-ui,sans-serif}.top{background:#fff;padding:16px 5%;border-bottom:1px solid #dfe9e1}.brand{font-weight:900;color:#176b45;text-decoration:none;font-size:20px}.wrap{max-width:1100px;margin:26px auto;padding:0 16px 50px}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin:16px 0}.metric{background:#fff;border:1px solid #dfe9e1;border-radius:14px;padding:16px}.metric small{display:block;color:#687a6e}.metric strong{display:block;font-size:25px;color:#176b45;margin-top:6px}.section-head{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap}.item-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.item img{width:76px;height:76px;object-fit:cover;border-radius:9px;margin-right:10px;vertical-align:middle}.item input[type=checkbox]{width:auto}.pill{display:inline-block;padding:4px 9px;border-radius:99px;background:#eaf3ed;color:#176b45;font-size:12px;font-weight:800}@media(max-width:600px){.panel{padding:15px}.wrap{padding:0 10px 40px}.metric strong{font-size:22px}}.panel{background:#fff;border:1px solid #dfe9e1;border-radius:16px;padding:20px;margin:16px 0}.field{display:grid;gap:6px;margin:12px 0}.field input,.field select,.field textarea{padding:11px;border:1px solid #cbd9cf;border-radius:9px;font:inherit;width:100%;box-sizing:border-box}.btn{border:0;border-radius:9px;padding:11px 15px;background:#176b45;color:#fff;font-weight:750;cursor:pointer}.light{background:#eaf3ed;color:#176b45}.muted{color:#687a6e}.hidden{display:none!important}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.item{border-top:1px solid #edf1ee;padding:12px 0}.status{min-height:22px;color:#176b45}
+
+/* Unified other-business workspace */
+body{background:#f7faf7!important;color:#17251d}
+.top{background:rgba(255,255,255,.97);border-bottom:1px solid #e5eee7;box-shadow:0 4px 18px rgba(20,72,45,.035)}
+.brand{color:#176b45}
+.wrap{max-width:1160px}
+.panel,.metric{border-color:#e5eee7;border-radius:17px;box-shadow:0 7px 24px rgba(20,72,45,.045)}
+.metric strong{color:#176b45}
+.btn{border-radius:11px;background:#187a4b}
+.light{background:#edf7f0;color:#176b45}
+.field input,.field select,.field textarea{border-color:#dce9df;border-radius:10px}
+
 </style></head><body><header class="top"><a class="brand" href="/">ChowOnCampus · Business Portal</a></header><main class="wrap">
 <section id="auth" class="panel"><h1>Business account</h1><p class="muted">Sign in to manage your business application and upload verification documents, even while it is pending or requires resubmission. New businesses can apply here.</p><div class="row"><button class="btn" id="showLogin">Business login</button><button class="btn light" id="showApply">Apply to join</button></div>
 <form id="loginForm"><div class="field"><label>Username</label><input name="username" required autocomplete="username"></div><div class="field"><label>Password</label><input name="password" type="password" required autocomplete="current-password"></div><button class="btn">Log in</button></form>

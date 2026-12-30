@@ -137,3 +137,14 @@ A real provider connection requires the authorized adult business representative
 - Added tests for independent reviewers, self-review prevention, role checks, rejection reasons, duplicate decisions, and fail-closed states.
 
 This is a tested policy module only. It is not yet connected to database persistence or an HTTP/dashboard action. Do not expose review actions until durable decision storage, audit writes, privileged step-up authentication, and an independent security review are implemented. No payment provider is required for this work, and no provider has been added.
+
+## Durable Ultimate Admin review decisions (2026-12-30)
+
+- Added `coc_ai_pay_review_decisions` in `migrations/20261230_ai_pay_admin_reviews.sql`. Decisions are append-only and unique per request/reviewer.
+- The repository now records review decisions transactionally under a row lock, evaluates the two-reviewer policy against durable prior decisions, and writes an audit event in the same transaction.
+- A request needs two distinct Ultimate Admin approvals to pass the review gate. Rejections require a reason code. Repeated reviewers and self-review are rejected.
+- The repository does not change the payout request status or authorize money movement. Its result always reports `payoutAuthorized: false`.
+- Security Status now checks for the durable review-decision table as part of complete schema readiness.
+- Added repository tests for independent approvals, duplicate reviewer rejection, rejection reason enforcement, transactional persistence, and the absence of payout status changes.
+
+Apply the new review migration only after the existing AI Pay foundation, allocation/collection, and provider-event schema migrations have been reviewed and tested in staging. The migration has not been applied. The repository method is not exposed through an HTTP route; privileged step-up authentication and a protected admin UI remain prerequisites.

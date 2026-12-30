@@ -1175,3 +1175,67 @@ button,input,select,textarea{max-width:100%;min-width:0}
   #dashboardContent .restaurant-quick-actions{grid-template-columns:minmax(0,1fr)}
   #dashboardContent .restaurant-metrics{gap:7px}
 }
+
+
+/* 2026 visual refresh — clean white, fresh green, restrained citrus accents */
+:root{
+  --green:#167447;
+  --green-2:#218653;
+  --cream:#f7faf7;
+  --orange:#e9a94f;
+  --orange-light:#fff6e8;
+  --ink:#17251d;
+  --muted:#718078;
+  --line:#e5eee7;
+  --white:#fff;
+  --radius:18px;
+  --shadow:0 10px 30px rgba(20,72,45,.055);
+}
+body{background:#fff;color:var(--ink)}
+.site-header,.topbar{background:rgba(255,255,255,.94);border-bottom:1px solid #e7efe9;backdrop-filter:blur(14px)}
+.navbar{max-width:1240px;margin:0 auto}
+.brand-logo{display:block;object-fit:contain}
+.nav-link{border-radius:999px;transition:background .18s,color .18s}
+.nav-link:hover,.nav-link.active{background:#edf7f0;color:#176b45}
+.primary-button{background:#187a4b;color:#fff;border-radius:12px;box-shadow:0 5px 14px rgba(24,122,75,.13)}
+.primary-button:hover{background:#12663e;color:#fff}
+.secondary-button{border-color:#dce9df;border-radius:12px}
+.food-home-page .food-home-hero{position:relative;width:min(1200px,92%);margin:34px auto 26px;min-height:390px;border-radius:26px;background:linear-gradient(115deg,#f0f8f2 0%,#f8fbf8 58%,#e8f5ec 100%);border:1px solid #e5f0e7;box-shadow:0 16px 42px rgba(20,72,45,.06);overflow:hidden}
+.food-home-page .food-home-copy{position:relative;z-index:2;max-width:560px;padding:clamp(28px,5vw,58px)}
+.food-home-page .food-home-copy .eyebrow,.food-catalog-section .eyebrow{color:#218653}
+.food-home-page .food-home-copy h1{color:#173c29;font-size:clamp(2.7rem,6vw,4.7rem);line-height:1.04;letter-spacing:-.055em}
+.food-home-page .food-home-copy h1 span{color:#218653}
+.food-home-page .food-home-copy p{max-width:440px;color:#617268;font-size:1.04rem}
+.food-home-page .food-home-hero-image{position:absolute;right:3%;top:8%;bottom:8%;width:42%;border-radius:22px;overflow:hidden}
+.food-home-page .food-home-hero-image img{width:100%;height:100%;object-fit:cover}
+.food-home-page .food-home-floating{background:#fff;color:#176b45;border:1px solid #e2eee5;border-radius:13px;box-shadow:0 8px 22px rgba(20,72,45,.09);font-weight:750}
+.food-home-page .food-home-floating-one{right:39%;top:12%}
+.food-home-page .food-home-floating-two{right:34%;bottom:12%}
+.food-catalog-section{width:min(1160px,92%);margin:0 auto;padding:24px 0 62px}
+.food-catalog-heading h2{color:#173c29;font-size:clamp(1.7rem,3vw,2.2rem);letter-spacing:-.04em}
+.food-catalog-heading p,.small-note{color:#718078}
+.catalog-search{display:flex;gap:10px;max-width:720px;margin:20px 0}
+.catalog-search input{min-height:48px;border:1px solid #dce9df;border-radius:12px;background:#fbfdfb}
+.restaurant-grid,.explore-restaurant-grid{gap:16px}
+.restaurant-card,.food-card,.panel,.order-card{border:1px solid #e6eee8;box-shadow:0 6px 22px rgba(20,72,45,.045);border-radius:17px}
+.restaurant-card:hover,.food-card:hover{box-shadow:0 12px 28px rgba(20,72,45,.09);transform:translateY(-2px);transition:transform .18s,box-shadow .18s}
+.food-card .food-emoji{background:#eff7f0}
+.food-card:nth-child(3n + 2) .food-emoji,.food-card:nth-child(3n + 3) .food-emoji{background:#f5f8f5}
+.add-button{background:#187a4b;border-radius:11px}
+.status{background:#edf7f0;color:#176b45}
+.site-footer,footer{background:#f8fbf8;border-top:1px solid #e5eee7}
+.site-footer a:hover,footer a:hover{color:#187a4b}
+input,select,textarea{border-color:#dce9df;border-radius:11px}
+input:focus,select:focus,textarea:focus{border-color:#62a77c;outline-color:#b8dec5}
+.dashboard-header{border-radius:20px}
+@media(max-width:760px){
+ .food-home-page .food-home-hero{width:calc(100% - 28px);margin:18px auto;border-radius:20px;min-height:0;display:flex;flex-direction:column}
+ .food-home-page .food-home-copy{padding:25px 22px 12px}
+ .food-home-page .food-home-copy h1{font-size:clamp(2.6rem,12vw,3.7rem)}
+ .food-home-page .food-home-hero-image{position:relative;inset:auto;width:calc(100% - 32px);height:210px;margin:8px 16px 16px;border-radius:15px}
+ .food-home-page .food-home-floating{display:none}
+ .food-catalog-section{width:calc(100% - 32px);padding-top:14px}
+ .catalog-search{display:grid;grid-template-columns:1fr}
+ .catalog-search .primary-button{width:100%}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}

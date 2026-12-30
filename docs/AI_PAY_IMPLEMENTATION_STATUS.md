@@ -100,3 +100,4 @@ The existing bank-transfer flow is based on a student receipt and merchant-side 
 - The helper returns blocker codes and aggregate counts only; it does not mutate the order or create a payout request.
 - Added `tests/ai-pay-order-readiness.test.js` for legacy-order blocking, receipt-only blocking, complete evidence shape, invalid amounts, blocked orders, and missing orders.
 - This is not yet wired to an HTTP route or production order records. The complete CI run must be green before relying on the code.
+- Added Ultimate Admin read-only endpoint `GET /api/superadmin/ai-pay/order-readiness/:orderId`. It returns blocker codes and aggregate readiness counts for an existing order; it does not expose customer details, mutate the order, create an allocation, or submit a request.

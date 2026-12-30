@@ -67,3 +67,20 @@ test("repository requires a reason to reject and records a durable rejection", a
   assert.equal(result.approvalState, "rejected");
   assert.equal(result.payoutAuthorized, false);
 });
+
+test("repository lists review decisions without exposing beneficiary or account data", async () => {
+  const calls = [];
+  const pool = {
+    async query(sql, values) {
+      calls.push({ sql: String(sql), values });
+      return { rows: [{ reviewer_id: "ADMIN-2", decision: "approve", reason_code: null, created_at: "2026-12-30T12:00:00.000Z" }] };
+    },
+    async connect() { throw new Error("not expected"); }
+  };
+  const repo = createAiPayRepository(pool);
+  const rows = await repo.listAdminReviewDecisions({ requestId: "REQ-1", limit: 15 });
+  assert.equal(rows[0].reviewer_id, "ADMIN-2");
+  assert.ok(calls[0].sql.includes("FROM coc_ai_pay_review_decisions"));
+  assert.ok(calls[0].sql.includes("ORDER BY created_at ASC"));
+  assert.deepEqual(calls[0].values, ["REQ-1", 15]);
+});

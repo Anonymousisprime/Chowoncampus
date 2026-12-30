@@ -90,3 +90,13 @@ The existing bank-transfer flow is based on a student receipt and merchant-side 
 - Collection evidence now has a database trigger that rejects UPDATE and DELETE. Corrections must be recorded as new evidence rather than rewriting history.
 - The Super Admin AI Pay security-status endpoint now requires all six schema groups: beneficiaries, requests, transfer-status records, audit events, order allocations, and collection evidence. A partial migration therefore cannot be reported as AI Pay schema-ready.
 - These are schema/readiness safeguards only. They do not verify provider events, authorize payouts, or enable live transfers.
+
+
+## Legacy order readiness inspection (2026-12-30)
+
+- Added `lib/ai-pay-order-readiness.js`, a read-only compatibility gate for future server-side integration.
+- It checks for persisted per-merchant allocation identity, authoritative payable amount in minor units, calculation-policy version, assigned agent, and provider-verified collection evidence.
+- It explicitly does not infer allocations from the legacy `restaurantId` and `items` fields, calculate a merchant payable from an order total, or treat receipt uploads as collection confirmation.
+- The helper returns blocker codes and aggregate counts only; it does not mutate the order or create a payout request.
+- Added `tests/ai-pay-order-readiness.test.js` for legacy-order blocking, receipt-only blocking, complete evidence shape, invalid amounts, blocked orders, and missing orders.
+- This is not yet wired to an HTTP route or production order records. The complete CI run must be green before relying on the code.

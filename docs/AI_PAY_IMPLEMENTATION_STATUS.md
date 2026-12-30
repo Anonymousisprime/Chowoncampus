@@ -173,3 +173,6 @@ Apply the new review migration only after the existing AI Pay foundation, alloca
 - Allocation readiness requires the database allocation status to be `ready`, a valid server-persisted payable amount/calculation version, and an active approved beneficiary for that merchant.
 - Existing payout requests block duplicate readiness. The query never returns encrypted bank-account payloads or account fingerprints.
 - Even when these checks pass, request submission and live transfers remain disabled pending the remaining approval and provider controls.
+
+
+- Agent readiness checks are rate-limited to 20 per minute per agent/IP combination to reduce order-ID probing. The agent request-history list refreshes at most every 30 seconds during dashboard polling, with a manual refresh option.

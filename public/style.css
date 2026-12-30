@@ -29,7 +29,7 @@ body {
 
 button, input { font: inherit; }
 button { cursor: pointer; }
-button:focus-visible, input:focus-visible {
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible {
   outline: 3px solid #e89b4b;
   outline-offset: 3px;
 }
@@ -1239,3 +1239,7 @@ input:focus,select:focus,textarea:focus{border-color:#62a77c;outline-color:#b8de
  .catalog-search .primary-button{width:100%}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+
+/* Consistent keyboard focus across every shared component. */
+:focus-visible { outline: 3px solid #e89b4b; outline-offset: 3px; }

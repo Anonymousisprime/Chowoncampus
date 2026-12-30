@@ -200,3 +200,16 @@ test("beneficiary listing excludes encrypted account payload and fingerprint", a
   assert.equal(query.includes("account_fingerprint"), false);
   assert.deepEqual(calls[0].values, ["restaurant", "approved", 10]);
 });
+
+
+test("generic repository transitions cannot mark a request paid, failed, or reversed", async () => {
+  const pool = fakePool();
+  const repo = createAiPayRepository(pool);
+  for (const nextStatus of ["paid", "failed", "reversed"]) {
+    await assert.rejects(
+      repo.transitionRequest({ requestId: "REQ-1", nextStatus, actorType: "admin", actorId: "root" }),
+      error => error.code === "PROVIDER_CONFIRMATION_REQUIRED"
+    );
+  }
+  assert.equal(pool.calls.some(call => call.sql?.includes("UPDATE coc_ai_pay_requests")), false);
+});

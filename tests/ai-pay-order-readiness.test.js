@@ -77,3 +77,37 @@ test("missing order returns a safe blocked result", () => {
   assert.equal(result.eligibleForRequest, false);
   assert.deepEqual(result.blockers, ["order_not_found"]);
 });
+
+
+test("persisted allocation must be ready and have an active approved beneficiary", () => {
+  const result = inspectOrderForAiPay({
+    id: "ORD-5", assignedAgentId: "AG-1", status: "Paid",
+    aiPayAllocations: [{
+      id: "ALLOC-5", merchantType: "restaurant", merchantId: "REST-5",
+      payableAmountMinor: 20000, calculationVersion: "v1",
+      allocationStatus: "draft", beneficiaryApproved: false
+    }],
+    aiPayCollectionEvidence: null
+  });
+  assert.ok(result.blockers.includes("allocation_not_ready"));
+  assert.ok(result.blockers.includes("approved_merchant_beneficiary_missing"));
+  assert.ok(result.blockers.includes("provider_confirmed_collection_missing"));
+});
+
+test("an allocation with an existing payout request cannot pass readiness", () => {
+  const result = inspectOrderForAiPay({
+    id: "ORD-6", assignedAgentId: "AG-1", status: "Paid",
+    aiPayAllocations: [{
+      id: "ALLOC-6", merchantType: "restaurant", merchantId: "REST-6",
+      payableAmountMinor: 20000, calculationVersion: "v1",
+      allocationStatus: "ready", beneficiaryApproved: true, existingRequestId: "REQ-6"
+    }],
+    aiPayCollectionEvidence: {
+      status: "confirmed", providerVerified: true, provider: "test",
+      providerTransactionId: "TX-6", providerEventId: "EV-6",
+      evidenceDigest: "sha256:test", verifiedAt: "2026-12-30T10:00:00.000Z"
+    }
+  });
+  assert.equal(result.eligibleForRequest, false);
+  assert.ok(result.blockers.includes("payout_request_already_exists"));
+});

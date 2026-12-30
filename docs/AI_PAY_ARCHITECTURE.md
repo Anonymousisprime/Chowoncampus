@@ -240,3 +240,59 @@ The non-live workflow must pass tests for:
 - Provider-specific limits, fees, account verification and legal operating model.
 
 These decisions must be confirmed before provider integration. No live money movement is enabled by this design update.
+
+
+## Ultimate Admin: approved merchant bank accounts
+
+Ultimate Admin should have a dedicated **AI Pay Settings → Approved Merchant Accounts** page. This is separate from the agent payment-request form.
+
+### Admin page layout
+
+Provide a searchable table of merchant payout profiles with:
+- Merchant name and merchant type
+- Bank name
+- Masked account number (show only the last four digits in the table)
+- Verified account name
+- Verification/approval status
+- Last updated date
+- Admin who approved the record
+
+Provide an **Add merchant account** form with one clearly labelled section per merchant:
+- Select merchant/business account
+- Select bank
+- Enter account number
+- Run provider account-name enquiry
+- Display the returned account name for confirmation
+- Submit for approval / save as pending verification
+
+The account number is sensitive. Show it only to authorized Ultimate Admin users when strictly necessary, encrypt it at rest, mask it in lists and logs, and never return it to agent-facing APIs. Do not accept account details from an agent as a new beneficiary.
+
+### Approval workflow
+
+1. Ultimate Admin selects the merchant record and enters its bank details.
+2. Backend validates the bank/account format and calls the provider's account-resolution endpoint when available.
+3. Admin compares the provider-returned account name with the merchant's registered business/owner details and supporting verification.
+4. Admin approves or rejects the beneficiary. Store approver, timestamp, verification evidence reference and beneficiary version.
+5. Only an active, approved beneficiary can be used by AI Pay.
+6. If bank details change, create a new pending version; do not overwrite the currently approved beneficiary until the new version is verified and approved.
+7. Notify the merchant of the approved account or change request through the app.
+
+### Suggested admin actions
+
+- Add new merchant bank account
+- Verify account name
+- Approve / reject pending account
+- Suspend an approved account
+- Replace account through a new version
+- View change history and audit log
+
+Every action requires an authenticated Ultimate Admin session and must be recorded. High-risk changes should require a second authorized admin approval where the business can support dual control.
+
+### Critical boundaries
+
+- Agents cannot create, edit, or approve merchant beneficiary accounts.
+- Restaurant users cannot self-approve a beneficiary.
+- Admin approval does not replace provider account-name verification or required merchant identity checks.
+- AI cannot invent or modify bank details.
+- No full account numbers, API keys, PINs, OTPs, passwords or bank login credentials in AI prompts, client logs or ordinary audit metadata.
+- The backend uses the approved beneficiary ID and stored encrypted/tokenized details for the payout; it does not trust the agent's submitted account number as the transfer destination.

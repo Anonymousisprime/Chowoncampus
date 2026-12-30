@@ -214,3 +214,28 @@ AI Pay must remain non-live until all of the following are true:
 ## Important limitation
 
 This document is a target standard, not a security certification. A control is complete only after code implementation, automated tests, review, and operational verification.
+
+## Implementation progress — 2026-12-30
+
+The following initial application controls have now been added on the AI Pay foundation branch:
+
+- A shared security module at `lib/ai-pay-security.js`.
+- Common response security headers, removal of the Express fingerprint header, and production HSTS when the request is HTTPS.
+- Same-origin validation for browser state-changing requests, with an explicit `COC_ALLOWED_ORIGINS` allowlist for approved cross-origin deployments.
+- Eight-hour server-side session expiry and removal of expired sessions when used. Existing in-memory sessions receive a bounded lifetime on first use after this update.
+- Separate staff and student login throttles, including per-account/connection and per-connection limits.
+- Student registration throttling.
+- Automated unit tests for session expiry, legacy-session expiry, rate-limit windows and isolation, cookie parsing, and same-origin enforcement.
+- A GitHub Actions workflow that runs server syntax checks and `npm test`.
+
+### Not yet implemented or verified
+
+- Multi-instance/distributed rate limiting; current rate-limit buckets are process-local and must move to shared storage before horizontal scaling.
+- Persistent, database-backed session storage and centralized session revocation.
+- Multi-factor authentication and privileged-action step-up authentication.
+- A full Content Security Policy with nonces/hashes; the current policy intentionally avoids blocking existing inline dashboard scripts.
+- Versioned merchant beneficiary storage and the AI Pay request/payout state machine.
+- A user-facing Ultimate Admin Security Center.
+- Independent penetration testing.
+
+GitHub Actions was queued after the commits at the time of this update; do not treat tests as passed until the workflow reports a successful conclusion.

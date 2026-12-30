@@ -96,3 +96,15 @@ test("public request view excludes idempotency key and beneficiary internals", (
   assert.equal(view.idempotencyKey, undefined);
   assert.equal(view.beneficiaryId, undefined);
 });
+
+
+test("generic core transitions cannot settle provider terminal states", () => {
+  const request = {
+    id: "REQ-1", status: "pending_provider_confirmation", orderId: "ORD-1",
+    allocationId: "ALLOC-1", agentId: "AG-1", amountMinor: 230000,
+    currency: "NGN", liveTransferEnabled: false
+  };
+  for (const status of ["paid", "failed", "reversed"]) {
+    assert.throws(() => transitionRequest(request, status, { actorId: "system" }), /Invalid/);
+  }
+});

@@ -4946,11 +4946,12 @@ function calculateDeliveryQuote(restaurant, deliveryLatitude, deliveryLongitude)
     // Estimate road distance from the straight-line distance.
     estimatedRoadDistanceKm = Math.round(distanceKmValue * 1.3 * 10) / 10;
   }
-  const billableKm = estimatedRoadDistanceKm === null ? 0 : Math.ceil(estimatedRoadDistanceKm - 1e-9);
+  // Bill each started kilometre of the measured restaurant-to-dropoff distance.
+  const billableKm = distanceKmValue === null ? 0 : Math.ceil(distanceKmValue - 1e-9);
   const deliveryFee = BASE_DELIVERY_FEE + billableKm * EXTRA_DELIVERY_KM_FEE;
-  const message = estimatedRoadDistanceKm === null
-    ? "Base delivery fee: ₦399, plus ₦100 for each kilometre once the delivery route is estimated."
-    : "Estimated road distance: " + estimatedRoadDistanceKm.toFixed(1) + " km. Delivery: ₦399 base + ₦100 × " + billableKm + " km.";
+  const message = distanceKmValue === null
+    ? "Base delivery fee: ₦399, plus ₦100 for each kilometre travelled once both location pins are available."
+    : "Estimated distance: " + distanceKmValue.toFixed(1) + " km. Delivery: ₦399 base + ₦100 × " + billableKm + " km.";
   return {
     deliveryFee,
     distanceKm: distanceKmValue,

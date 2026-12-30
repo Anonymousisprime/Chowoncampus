@@ -148,3 +148,10 @@ This is a tested policy module only. It is not yet connected to database persist
 - Added repository tests for independent approvals, duplicate reviewer rejection, rejection reason enforcement, transactional persistence, and the absence of payout status changes.
 
 Apply the new review migration only after the existing AI Pay foundation, allocation/collection, and provider-event schema migrations have been reviewed and tested in staging. The migration has not been applied. The repository method is not exposed through an HTTP route; privileged step-up authentication and a protected admin UI remain prerequisites.
+
+## Ultimate Admin AI Pay review monitor (2026-12-30)
+
+- Added a read-only endpoint for the review-decision timeline on an individual AI Pay request. It returns reviewer IDs, decision, reason code, and timestamp only.
+- Added the AI Pay request review monitor to the existing DirectPay admin control centre. It shows schema readiness, request status, amount, the count of distinct approvals, rejection state, and review history.
+- The monitor has no approve/reject controls and cannot initiate transfers. This is deliberate until a verified step-up authentication flow and a secure way to establish two distinct authorized Ultimate Admin identities are available.
+- Added a repository test for the read-only review-history query.

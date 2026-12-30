@@ -155,3 +155,12 @@ Apply the new review migration only after the existing AI Pay foundation, alloca
 - Added the AI Pay request review monitor to the existing DirectPay admin control centre. It shows schema readiness, request status, amount, the count of distinct approvals, rejection state, and review history.
 - The monitor has no approve/reject controls and cannot initiate transfers. This is deliberate until a verified step-up authentication flow and a secure way to establish two distinct authorized Ultimate Admin identities are available.
 - Added a repository test for the read-only review-history query.
+
+
+## Agent-side AI Pay tracker (2026-12-30)
+
+- Added an AI Pay panel to the delivery-agent dashboard with a read-only request history and an order-readiness check.
+- Added an authenticated agent readiness endpoint that permits inspection only when the order's `assignedAgentId` matches the signed-in agent. It returns the existing readiness evaluator's blockers only; it does not expose student details or create allocations/requests.
+- The tracker displays stored request IDs, order IDs, merchant identity, amount, status, and timestamps from the agent-scoped request-list endpoint. It explicitly labels live transfers as disabled and warns that request status is not proof of merchant payment.
+- The agent dashboard does not collect restaurant account numbers yet. The secure active-beneficiary comparison path is not wired to the approved versioned beneficiary record, so collecting account details now would be premature. Do not send bank details in chat.
+- The order-readiness form is a check only. It cannot submit a payout request, choose an amount, or initiate a transfer. The current legacy order/payment model still lacks verified allocations and provider-confirmed collection evidence.

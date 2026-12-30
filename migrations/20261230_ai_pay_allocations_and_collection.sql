@@ -60,3 +60,19 @@ CREATE INDEX IF NOT EXISTS coc_ai_pay_collection_status_idx
 -- Prevent accidental transfer activation: allocation readiness and collection
 -- evidence do not themselves authorize a payout. AI Pay request rows retain
 -- live_transfer_enabled = FALSE in the original foundation migration.
+
+
+-- Collection evidence is immutable once recorded. Corrections must be represented
+-- by a new provider event/evidence row, not by rewriting the prior evidence.
+CREATE OR REPLACE FUNCTION coc_ai_pay_reject_collection_evidence_mutation()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'AI Pay collection evidence is append-only';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS coc_ai_pay_collection_evidence_immutable
+  ON coc_ai_pay_collection_evidence;
+CREATE TRIGGER coc_ai_pay_collection_evidence_immutable
+  BEFORE UPDATE OR DELETE ON coc_ai_pay_collection_evidence
+  FOR EACH ROW EXECUTE FUNCTION coc_ai_pay_reject_collection_evidence_mutation();

@@ -83,3 +83,10 @@ The existing bank-transfer flow is based on a student receipt and merchant-side 
 - The allocation schema stores merchant payable amounts in minor units, a calculation-policy version, and a calculation snapshot. It deliberately does not derive merchant payout from the customer's total.
 - Collection evidence requires verification metadata before an event can be marked confirmed. Student receipt uploads and merchant acknowledgements are not platform collection confirmation.
 - These are schema and documentation foundations only. They are not connected to the current JSON-backed order route, have not been applied to a database, and do not enable request submission or transfers.
+
+
+### Latest readiness-gate hardening
+
+- Collection evidence now has a database trigger that rejects UPDATE and DELETE. Corrections must be recorded as new evidence rather than rewriting history.
+- The Super Admin AI Pay security-status endpoint now requires all six schema groups: beneficiaries, requests, transfer-status records, audit events, order allocations, and collection evidence. A partial migration therefore cannot be reported as AI Pay schema-ready.
+- These are schema/readiness safeguards only. They do not verify provider events, authorize payouts, or enable live transfers.

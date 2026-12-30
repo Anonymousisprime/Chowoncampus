@@ -1,4 +1,5 @@
 -- AI Pay order allocation and collection evidence foundation.
+-- Apply AFTER 20261230_ai_pay_foundation.sql, which creates the request table.
 -- This migration is schema-only. It does not import JSON orders, infer payout
 -- amounts, confirm collections, or enable transfers. Apply only after staging
 -- review and approval by the authorized database owner.
@@ -76,3 +77,22 @@ DROP TRIGGER IF EXISTS coc_ai_pay_collection_evidence_immutable
 CREATE TRIGGER coc_ai_pay_collection_evidence_immutable
   BEFORE UPDATE OR DELETE ON coc_ai_pay_collection_evidence
   FOR EACH ROW EXECUTE FUNCTION coc_ai_pay_reject_collection_evidence_mutation();
+
+
+-- A payout request must reference a real server-created merchant allocation.
+-- Apply this after both tables exist; keep allocations immutable once referenced.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'coc_ai_pay_request_allocation_fk'
+       AND conrelid = 'coc_ai_pay_requests'::regclass
+  ) THEN
+    ALTER TABLE coc_ai_pay_requests
+      ADD CONSTRAINT coc_ai_pay_request_allocation_fk
+      FOREIGN KEY (allocation_id)
+      REFERENCES coc_ai_pay_order_allocations(id)
+      ON UPDATE RESTRICT ON DELETE RESTRICT;
+  END IF;
+END;
+$$;

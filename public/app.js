@@ -2289,6 +2289,7 @@ async function loadDashboard(automatic = false) {
           <div class="student-dashboard-actions"><a class="primary-button" href="/foodback.html?view=refer" style="display:inline-flex;align-items:center;text-decoration:none">🎁 Refer &amp; Earn</a><a class="secondary-button" href="/foodback.html" style="display:inline-flex;align-items:center;text-decoration:none">View transactions</a></div>
         </section>
         <section class="dashboard-order-section" id="studentTrackOrderSection"><div class="dashboard-section-heading"><div><h2>Track an order</h2><p>Enter your order ID to see its current status, progress and updates.</p></div></div><form id="studentTrackForm" class="form-card"><label for="studentTrackId">Order ID</label><input id="studentTrackId" name="orderId" type="text" maxlength="100" placeholder="Enter your order ID" required><button type="submit" class="primary-button">Track order</button><div id="studentTrackResult" aria-live="polite"></div></form></section>
+        <section class="dashboard-order-section" id="studentReceiptsArchive" aria-label="Paid receipt archive"><div class="dashboard-section-heading"><div><span class="eyebrow">PAYMENT HISTORY</span><h2>Your receipts</h2><p>Download or print receipts for previously confirmed payments.</p></div></div><div id="studentReceiptsList"><p class="muted">Loading your receipts…</p></div></section>
         <section class="dashboard-order-section" id="student-current-orders" aria-live="polite"><div class="dashboard-section-heading"><div><h2>Current orders</h2><p>Only active orders and the brief post-delivery feedback window appear here.</p><p id="studentOrdersSyncStatus" class="tiny muted" role="status">Order updates are on · checking automatically</p></div><span class="count-pill">${studentOrders.length}</span></div>
         ${studentOrders.length
           ? `<div class="order-list">${studentOrders.map(renderOrderCard).join("")}</div>`
@@ -2323,6 +2324,20 @@ async function loadDashboard(automatic = false) {
         }
       };
       loadStudentBankAccounts();
+      api("/api/student/receipts", { cache: "no-store" }).then(result => {
+        const list = $("#studentReceiptsList");
+        if (!list) return;
+        const receipts = Array.isArray(result.receipts) ? result.receipts : [];
+        list.innerHTML = receipts.length ? '<div class="order-list">' + receipts.map(receipt =>
+          '<article class="order-card"><div class="order-top"><div><span class="eyebrow">PAID RECEIPT</span><h3>' + escapeHtml(receipt.orderNumber || receipt.orderId) + '</h3></div><span class="status">PAID</span></div>' +
+          '<p>' + escapeHtml(receipt.merchantName) + '</p><p>Total: <strong>' + money(receipt.total) + '</strong> · ' + escapeHtml(receipt.paymentMethod) + '</p>' +
+          '<p class="tiny muted">' + escapeHtml(receipt.paidAt ? new Date(receipt.paidAt).toLocaleString() : "Payment date unavailable") + '</p>' +
+          '<a class="primary-button" href="/api/orders/' + encodeURIComponent(receipt.orderId) + '/receipt" target="_blank" rel="noopener noreferrer" style="display:inline-flex;text-decoration:none">Download receipt ↗</a></article>'
+        ).join("") + '</div>' : '<div class="empty-state compact-empty">Your confirmed payment receipts will appear here.</div>';
+      }).catch(error => {
+        const list = $("#studentReceiptsList");
+        if (list) list.innerHTML = '<p class="error">' + escapeHtml(error.message || "Could not load receipts.") + '</p>';
+      });
       $("#refreshStudentBankAccounts")?.addEventListener("click", loadStudentBankAccounts);
       api("/api/student/community-stats", { cache: "no-store" }).then(stats => {
         const total = $("#studentCommunityTotal");

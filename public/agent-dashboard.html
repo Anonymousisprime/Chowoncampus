@@ -335,3 +335,6 @@ $("#orders").addEventListener("click",async e=>{const accept=e.target.closest("[
 $("#logout").addEventListener("click",async()=>{stopAgentLocationTracking();try{await fetch("/api/logout",{method:"POST",credentials:"same-origin"})}finally{location.href="/agent-login.html"}});
 load();refreshTimer=setInterval(()=>{if(document.visibilityState==="visible")load()},5000);setInterval(()=>{const timer=$("#offerCountdown");if(timer){const left=Math.max(0,Math.ceil((new Date(timer.dataset.expires).getTime()-Date.now())/1000));timer.textContent=left+" second"+(left===1?"":"s");if(left===0)load()}},1000);
 </script></body></html>
+
+/* Accessible keyboard focus for this standalone dashboard. */
+:focus-visible{outline:3px solid #e89b4b;outline-offset:3px}

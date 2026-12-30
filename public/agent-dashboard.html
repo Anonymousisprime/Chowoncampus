@@ -271,13 +271,13 @@ function formatAiPayMoney(minor,currency){
 async function loadAgentAiPayRequests(force=false){
   const status=$("#aiPayAgentStatus"),list=$("#aiPayAgentRequests");
   if(!status||!list)return;
-  if(status.dataset.loaded==="true"&&!force)return;
+  if(status.dataset.loadedAt && Date.now()-Number(status.dataset.loadedAt)<30000&&!force)return;
   status.className="status";status.textContent="Loading AI Pay request history…";
   try{
     const data=await api("/api/agent/ai-pay/requests?limit=25");
     const requests=Array.isArray(data.requests)?data.requests:[];
     status.textContent=requests.length?"Showing "+requests.length+" request(s) assigned to your agent account.":"No AI Pay requests have been recorded for your account.";
-    status.dataset.loaded="true";
+    status.dataset.loadedAt=String(Date.now());
     list.innerHTML=requests.length?requests.map(item=>'<article class="order"><div class="row"><strong>Request '+esc(item.id)+'</strong><span class="pill">'+esc(formatAiPayStatus(item.status))+'</span></div><div class="details">Order: '+esc(item.order_id||"—")+'<br>Merchant: '+esc(item.merchant_type||"merchant")+' · '+esc(item.merchant_id||"—")+'<br>Recorded amount: '+esc(formatAiPayMoney(item.amount_minor,item.currency))+'<br>Submitted: '+esc(item.created_at?new Date(item.created_at).toLocaleString():"—")+'<br>Updated: '+esc(item.updated_at?new Date(item.updated_at).toLocaleString():"—")+'</div><p class="muted">Live transfer: disabled. This status is not proof that a merchant has been paid.</p></article>').join(""):'<div class="empty">No AI Pay request history yet.</div>';
   }catch(error){
     status.className="status error";

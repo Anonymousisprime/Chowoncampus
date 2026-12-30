@@ -51,6 +51,19 @@ test("rejects invalid line items and missing payment metadata", () => {
   assert.throws(() => buildCustomerOrderReceiptHtml({ ...paidOrder, items: [{ name: "Rice", qty: 0, price: 200 } ] }, { paymentConfirmed: true }), /line item values are invalid/);
 });
 
+test("rejects malformed payment timestamps instead of printing Invalid Date", () => {
+  assert.throws(
+    () => buildCustomerOrderReceiptHtml({ ...paidOrder, paidAt: "not-a-date" }, { paymentConfirmed: true }),
+    /payment date is invalid/
+  );
+  const { buildAiPayPayoutReceiptHtml } = require("../lib/receipt-generator");
+  assert.throws(() => buildAiPayPayoutReceiptHtml({
+    id: "TR-101", status: "paid", providerVerified: true,
+    providerTransactionId: "PROVIDER-REF-101", paidAt: "not-a-date",
+    merchantName: "Campus Kitchen", amountMinor: 5000
+  }), /payment date is invalid/);
+});
+
 test("AI Pay payout receipt requires provider-confirmed paid transfer evidence", () => {
   const { buildAiPayPayoutReceiptHtml } = require("../lib/receipt-generator");
   const transfer = {

@@ -298,7 +298,7 @@ $("#aiPayReadinessForm").addEventListener("submit",async event=>{
     status.className="status error";status.textContent=error.message||"Could not check this order.";
   }finally{button.disabled=false;}
 });
-$("#aiPayRefresh").addEventListener("click",loadAgentAiPayRequests);
+$("#aiPayRefresh").addEventListener("click",()=>loadAgentAiPayRequests(true));
 async function loadAgentRatings(){
   const summary=$("#agentRatingSummary"), reviews=$("#agentRecentReviews");
   if(!summary||!reviews)return;

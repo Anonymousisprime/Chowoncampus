@@ -242,9 +242,10 @@ async function start() {
 const app = express();
 const PORT = process.env.PORT || (process.env.RENDER_SERVICE_ID ? 10000 : 3000);
 const IS_PRODUCTION = process.env.NODE_ENV === "production";
-// Fixed delivery fee for every order.
-const FIXED_DELIVERY_FEE = 300;
-const STUDENT_PAYMENT_FEE_RATE = 0.01;
+// Delivery pricing: ₦399 base fee plus ₦100 for every kilometre travelled.
+const BASE_DELIVERY_FEE = 399;
+const EXTRA_DELIVERY_KM_FEE = 100;
+const STUDENT_PAYMENT_FEE_RATE = 0.02;
 
 app.use(express.json({ limit: "24mb", verify: (req, res, buffer) => { req.rawBody = Buffer.from(buffer); } }));
 // Revalidate static assets on ordinary refreshes so browsers do not keep stale
@@ -2514,9 +2515,9 @@ app.post("/api/orders", requireRole("student"), (req, res) => {
     hasCoordinates ? Number(longitude) : null
   );
   const deliveryFee = deliveryQuote.deliveryFee;
-  const roomDeliveryFee = deliveryType === "room" ? 100 : 0;
-  const baseTotal = subtotal + deliveryFee + roomDeliveryFee;
-  // The 1% student service fee applies to the items subtotal only, not delivery or packaging.
+  const roomDeliveryFee = 0;
+  const baseTotal = subtotal + deliveryFee;
+  // The 2% student service fee applies to the items subtotal only, not delivery or packaging.
   const paymentFee = Math.round(foodSubtotal * STUDENT_PAYMENT_FEE_RATE);
   const orderTotal = baseTotal + paymentFee;
   if (paymentMethod === "foodback") {
@@ -4942,17 +4943,23 @@ function calculateDeliveryQuote(restaurant, deliveryLatitude, deliveryLongitude)
       Number(restaurant.latitude), Number(restaurant.longitude),
       Number(deliveryLatitude), Number(deliveryLongitude)
     ) * 10) / 10;
-    // Distance is informational only; it never changes the delivery fee.
+    // Estimate road distance from the straight-line distance.
     estimatedRoadDistanceKm = Math.round(distanceKmValue * 1.3 * 10) / 10;
   }
+  const billableKm = estimatedRoadDistanceKm === null ? 0 : Math.ceil(estimatedRoadDistanceKm - 1e-9);
+  const deliveryFee = BASE_DELIVERY_FEE + billableKm * EXTRA_DELIVERY_KM_FEE;
+  const message = estimatedRoadDistanceKm === null
+    ? "Base delivery fee: ₦399, plus ₦100 for each kilometre once the delivery route is estimated."
+    : "Estimated road distance: " + estimatedRoadDistanceKm.toFixed(1) + " km. Delivery: ₦399 base + ₦100 × " + billableKm + " km.";
   return {
-    deliveryFee: FIXED_DELIVERY_FEE,
+    deliveryFee,
     distanceKm: distanceKmValue,
     estimatedRoadDistanceKm,
-    distanceBased: false,
-    baseFee: FIXED_DELIVERY_FEE,
-    perKm: 0,
-    message: "Fixed delivery fee: ₦300 for every order."
+    distanceBased: estimatedRoadDistanceKm !== null,
+    baseFee: BASE_DELIVERY_FEE,
+    perKm: EXTRA_DELIVERY_KM_FEE,
+    billableKm,
+    message
   };
 }
 

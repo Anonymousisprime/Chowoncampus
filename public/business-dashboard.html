@@ -41,4 +41,12 @@ $("#saveProducts").onclick=async()=>{const b=$("#saveProducts");b.disabled=true;
 $("#saveOps").onclick=async()=>{try{const d=await api("/api/business/operations",{method:"PATCH",body:JSON.stringify({online:$("#online").checked,paused:$("#paused").checked})});status("Availability saved.");}catch(e){status(e.message)}};
 $("#refreshOrders").onclick=loadOrders;$("#orderFilter").onchange=loadOrders;$("#logout").onclick=async()=>{await fetch("/api/logout",{method:"POST",credentials:"same-origin"});location.reload();};
 loadDashboard();let businessRefreshTimer=setInterval(()=>{if(document.visibilityState==="visible"&&business){loadOrders();loadDocuments();}},20000);window.addEventListener("beforeunload",()=>clearInterval(businessRefreshTimer));
-</script></body></html>
+</script>
+<footer class="portal-footer" style="max-width:1160px;margin:0 auto 28px;padding:18px 16px;text-align:center;color:#687a6e;font-size:14px;line-height:1.8">
+  <a href="/support.html">Customer Support</a> ·
+  <a href="mailto:chowoncampus@gmail.com">Email Support</a> ·
+  <a href="/terms.html">Terms of Service</a> ·
+  <a href="/privacy-policy.html">Privacy Policy</a>
+  <div>ChowOnCampus · Business Partner Portal</div>
+</footer>
+</body></html>

@@ -67,3 +67,10 @@ A read-only `GET /api/superadmin/ai-pay/beneficiaries` endpoint now returns vers
 - Generic repository and core state-transition helpers cannot set requests to `paid`, `failed`, or `reversed`.
 - Those terminal outcomes are reserved for a future provider reconciliation path that verifies authenticated provider evidence. An admin status edit or an agent action must not be able to declare a transfer complete.
 - Tests now assert that generic transitions cannot settle a payment request.
+
+
+## Verified current order-model gap (2026-12-30)
+
+Inspection of the current `POST /api/orders` implementation shows that each order currently stores one `restaurantId`/merchant record and one `items` array. There is no persisted per-merchant allocation collection, no `payableAmountMinor` allocation field, and no trusted `collectionConfirmed` / `collectionConfirmedAt` field. Agent assignment is stored separately as `assignedAgentId`.
+
+The existing bank-transfer flow is based on a student receipt and merchant-side payment verification. That is not interchangeable with a verified customer-funds collection event for the proposed agent-to-merchant payout flow. Therefore, do not derive merchant payout amounts from the order total, do not treat a submitted receipt as confirmed collection, and do not enable AI Pay request submission from the current order record. The order/allocation and collection-ledger design must be agreed and implemented before the eligibility evaluator can be connected to live order data.

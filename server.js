@@ -265,6 +265,7 @@ const studentLoginRateLimit = createRateLimiter({
 });
 const studentLoginNetworkLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 120, message: "Too many sign-in attempts from this connection. Please wait and try again." });
 const registrationRateLimit = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 30, message: "Too many account creation attempts. Please try again later." });
+const aiPayReadinessRateLimit = createRateLimiter({ windowMs: 60 * 1000, max: 20, keyGenerator: req => String(req.account?.agentId || "unknown") + ":" + String(req.ip || req.socket?.remoteAddress || "unknown"), message: "Too many AI Pay readiness checks. Please wait a minute and try again." });
 // Fixed delivery fee for every order.
 const FIXED_DELIVERY_FEE = 300;
 const STUDENT_PAYMENT_FEE_RATE = 0.01;
@@ -6465,7 +6466,7 @@ app.use((req, res, next) => {
 
   // Agents may inspect readiness only for orders assigned to their own account.
   // This endpoint never accepts bank details, creates allocations, or submits requests.
-  app.get("/api/agent/ai-pay/order-readiness/:orderId", requireRole("agent"), (req, res) => {
+  app.get("/api/agent/ai-pay/order-readiness/:orderId", requireRole("agent"), aiPayReadinessRateLimit, (req, res) => {
     res.set("Cache-Control", "no-store, private");
     const orderId = String(req.params.orderId || "").trim();
     if (!orderId || orderId.length > 120) {

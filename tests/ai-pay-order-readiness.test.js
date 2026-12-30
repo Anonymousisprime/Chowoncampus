@@ -43,7 +43,7 @@ test("complete server-persisted allocation and provider evidence pass the read-o
     status: "Paid",
     aiPayAllocations: [{
       id: "ALLOC-3", merchantType: "restaurant", merchantId: "REST-3",
-      payableAmountMinor: 250000, calculationVersion: "v2"
+      payableAmountMinor: 250000, calculationVersion: "v2",
       allocationStatus: "ready", beneficiaryApproved: true
     }],
     aiPayCollectionEvidence: {

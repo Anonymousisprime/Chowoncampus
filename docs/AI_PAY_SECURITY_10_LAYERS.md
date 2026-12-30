@@ -239,3 +239,12 @@ The following initial application controls have now been added on the AI Pay fou
 - Independent penetration testing.
 
 GitHub Actions was queued after the commits at the time of this update; do not treat tests as passed until the workflow reports a successful conclusion.
+
+
+## AI Pay non-live core and schema foundation (2026-12-30)
+
+The branch now includes `lib/ai-pay-core.js` and tests for a deterministic, provider-independent eligibility evaluator. It checks assigned-agent ownership, confirmed collection, order state, merchant allocation identity, active approved beneficiary status and merchant match, beneficiary fingerprint match, server-derived allocation amount, and duplicate active allocation requests. It can create a request record that explicitly has `liveTransferEnabled: false`, and it enforces an explicit state-transition graph.
+
+The proposed database migration `migrations/20261230_ai_pay_foundation.sql` defines versioned merchant beneficiaries, payout request intents, provider status records, and append-only audit events. Database uniqueness constraints protect active beneficiary versions, idempotency keys, and open allocation requests.
+
+These are foundation artifacts only. The migration has not been applied, the core is not wired into Express routes or dashboards, and no live transfer path exists. Do not interpret schema or unit-test source as proof of production security. The current legacy merchant-account storage must be migrated without disabling an existing approved account. See `docs/AI_PAY_IMPLEMENTATION_STATUS.md` for the remaining implementation and review gates.

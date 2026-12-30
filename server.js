@@ -8,6 +8,7 @@ const crypto = require("crypto");
 const { createSessionRecord, readLiveSession, createRateLimiter, applySecurityHeaders, sameOriginGuard, tokenFromCookieHeader } = require("./lib/ai-pay-security");
 const { createAiPayRepository } = require("./lib/ai-pay-repository");
 const { inspectOrderForAiPay } = require("./lib/ai-pay-order-readiness");
+const { buildCustomerOrderReceiptHtml } = require("./lib/receipt-generator");
 
 const { Pool } = require("pg");
 const webPush = require("web-push");
@@ -2846,6 +2847,32 @@ app.get("/api/orders", requireLogin, (req, res) => {
     }) });
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// Generate a customer-facing receipt from server-stored order data after payment confirmation.
+app.get("/api/orders/:id/receipt", requireRole("student"), (req, res) => {
+  const order = readOrders().find(item => String(item.id) === String(req.params.id));
+  if (!order) return res.status(404).json({ error: "Order not found." });
+  if (String(order.customerPhone) !== String(req.account.username)) {
+    return res.status(403).json({ error: "You can only access receipts for your own orders." });
+  }
+  if (!isVerifiedOrderPayment(order)) {
+    return res.status(409).json({ error: "A receipt is available after payment has been confirmed.", receiptAvailable: false });
+  }
+  try {
+    const html = buildCustomerOrderReceiptHtml(order, { paymentConfirmed: true });
+    res.set({
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Disposition": 'inline; filename="' + String(order.orderNumber).replace(/[^A-Za-z0-9_-]/g, "") + '-receipt.html"',
+      "Cache-Control": "no-store, private",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    });
+    return res.send(html);
+  } catch (error) {
+    console.error("Customer order receipt generation failed:", error.message || error);
+    return res.status(503).json({ error: "The receipt could not be generated right now." });
   }
 });
 

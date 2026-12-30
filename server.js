@@ -6,6 +6,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { createSessionRecord, readLiveSession, createRateLimiter, applySecurityHeaders, sameOriginGuard, tokenFromCookieHeader } = require("./lib/ai-pay-security");
+const { createAiPayRepository } = require("./lib/ai-pay-repository");
 
 const { Pool } = require("pg");
 const webPush = require("web-push");
@@ -6246,6 +6247,93 @@ app.use((req, res, next) => {
   });
   app.get("/api/superadmin/foodback-exchange/tickets", requireRole("admin"), requireUltimateAdmin, (req, res) => {
     res.json({ tickets: readFbxTickets() });
+  });
+
+  // AI Pay read-only surfaces. These remain unavailable until the reviewed schema migration exists.
+  const aiPayRepository = storagePool ? createAiPayRepository(storagePool) : null;
+
+  app.get("/api/superadmin/ai-pay/security-status", requireSuperAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    if (!storagePool) {
+      return res.status(503).json({
+        available: false,
+        liveTransferEnabled: false,
+        reason: "Database storage is not configured.",
+        components: { schema: false, requestRepository: false, provider: false }
+      });
+    }
+    try {
+      const result = await storagePool.query(
+        `SELECT
+          to_regclass('public.coc_ai_pay_beneficiaries') IS NOT NULL AS beneficiaries,
+          to_regclass('public.coc_ai_pay_requests') IS NOT NULL AS requests,
+          to_regclass('public.coc_ai_pay_transfers') IS NOT NULL AS transfers,
+          to_regclass('public.coc_ai_pay_audit_events') IS NOT NULL AS audit_events`
+      );
+      const schema = result.rows[0] || {};
+      const schemaReady = Boolean(schema.beneficiaries && schema.requests && schema.transfers && schema.audit_events);
+      return res.json({
+        available: schemaReady,
+        liveTransferEnabled: false,
+        components: {
+          schema: schemaReady,
+          beneficiaries: Boolean(schema.beneficiaries),
+          requests: Boolean(schema.requests),
+          transferStatusRecords: Boolean(schema.transfers),
+          appendOnlyAudit: Boolean(schema.audit_events),
+          requestRepository: schemaReady,
+          provider: false,
+          signedWebhooks: false,
+          reconciliation: false,
+          persistentSessions: false,
+          distributedRateLimiting: false
+        },
+        message: schemaReady
+          ? "AI Pay schema is present. Request and beneficiary operations are not yet exposed for live use."
+          : "AI Pay schema migration has not been fully applied. No payment operations are available."
+      });
+    } catch (error) {
+      console.error("AI Pay security status check failed:", error.message || error);
+      return res.status(503).json({ available: false, liveTransferEnabled: false, error: "AI Pay status is temporarily unavailable." });
+    }
+  });
+
+  app.get("/api/superadmin/ai-pay/requests", requireSuperAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    if (!aiPayRepository) return res.status(503).json({ error: "AI Pay database storage is not configured.", liveTransferEnabled: false });
+    try {
+      const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
+      const requests = await aiPayRepository.listRequests({ status: req.query.status || null, limit, before: req.query.before || null });
+      return res.json({ requests, liveTransferEnabled: false });
+    } catch (error) {
+      console.error("AI Pay admin request list failed:", error.message || error);
+      return res.status(503).json({ error: "AI Pay request records are not available. Confirm the reviewed schema migration has been applied.", liveTransferEnabled: false });
+    }
+  });
+
+  app.get("/api/superadmin/ai-pay/requests/:id/audit", requireSuperAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    if (!aiPayRepository) return res.status(503).json({ error: "AI Pay database storage is not configured." });
+    try {
+      const events = await aiPayRepository.listAuditEvents({ requestId: req.params.id, limit: 100 });
+      return res.json({ events });
+    } catch (error) {
+      console.error("AI Pay audit lookup failed:", error.message || error);
+      return res.status(503).json({ error: "AI Pay audit history is not available." });
+    }
+  });
+
+  app.get("/api/agent/ai-pay/requests", requireRole("agent"), async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    if (!aiPayRepository) return res.status(503).json({ error: "AI Pay database storage is not configured.", liveTransferEnabled: false });
+    try {
+      const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 25));
+      const requests = await aiPayRepository.listRequests({ agentId: req.account.agentId, limit, before: req.query.before || null });
+      return res.json({ requests, liveTransferEnabled: false });
+    } catch (error) {
+      console.error("AI Pay agent request list failed:", error.message || error);
+      return res.status(503).json({ error: "AI Pay request records are not available. No payment action was performed.", liveTransferEnabled: false });
+    }
   });
 
   // Unknown API routes

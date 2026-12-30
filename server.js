@@ -6421,6 +6421,23 @@ app.use((req, res, next) => {
     }
   });
 
+  app.get("/api/superadmin/ai-pay/requests/:id/reviews", requireSuperAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    if (!aiPayRepository) return res.status(503).json({ error: "AI Pay database storage is not configured." });
+    try {
+      const reviews = await aiPayRepository.listAdminReviewDecisions({ requestId: String(req.params.id || ""), limit: 20 });
+      return res.json({
+        reviews,
+        approvalCount: reviews.filter(item => item.decision === "approve").length,
+        rejected: reviews.some(item => item.decision === "reject"),
+        payoutAuthorized: false
+      });
+    } catch (error) {
+      console.error("AI Pay review history lookup failed:", error.message || error);
+      return res.status(503).json({ error: "AI Pay review history is not available. Confirm the review migration has been applied.", payoutAuthorized: false });
+    }
+  });
+
   app.get("/api/superadmin/ai-pay/requests/:id/audit", requireSuperAdmin, async (req, res) => {
     res.set("Cache-Control", "no-store, private");
     if (!aiPayRepository) return res.status(503).json({ error: "AI Pay database storage is not configured." });

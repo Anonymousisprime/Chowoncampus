@@ -179,3 +179,15 @@ Apply the new review migration only after the existing AI Pay foundation, alloca
 
 
 - Readiness additionally requires the signed provider event to have been processed, and rejects an allocation whose currency differs from the verified collection currency.
+
+
+## Server-priced checkout snapshot (2027-01-01)
+
+- Added `lib/ai-pay-order-pricing-snapshot.js` to capture the checkout's server-calculated item lines and fee components in integer kobo, with a versioned policy label and exact arithmetic reconciliation.
+- The existing `POST /api/orders` route now attaches this snapshot to newly created order records after it has resolved menu items and calculated checkout totals.
+- The public order projection explicitly removes the internal snapshot so it is not exposed in student, merchant, or agent order responses.
+- The snapshot explicitly records that no payout allocation has been created and no merchant payout amount has been determined. It does not assign delivery or service fees to a merchant, agent, or platform.
+- Added unit tests for arithmetic reconciliation, invalid rows, merchant identity, and currency, plus an integration assertion that the internal snapshot is not returned by the public order API.
+- Latest GitHub Actions run for commit `123669858eb72c40c12d02ff0c67f56f3cc055f4` completed successfully: **144 tests passed, 0 failed**.
+
+This snapshot is a groundwork for later reconciliation only. It does not resolve the approved fee-ownership/settlement policy, establish platform collection of customer funds, create per-merchant allocations, or enable payout requests. The PR remains unmerged and no production deployment or database migration has been performed.

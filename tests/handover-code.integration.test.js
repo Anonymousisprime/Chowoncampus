@@ -45,6 +45,7 @@ async function view(cookie, id) {
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "coc-handover-"));
   fs.copyFileSync(path.join(root, "server.js"), path.join(dir, "server.js"));
+  fs.cpSync(path.join(root, "lib"), path.join(dir, "lib"), { recursive: true });
   const sp = "Student-Testing-Password";
   const ap = "Agent-Testing-Password";
   const dp = "Admin-Testing-Password";

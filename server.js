@@ -841,7 +841,7 @@ function requireRole(...roles) {
 function isVerifiedOrderPayment(order) { return String(order?.paymentStatus || "").startsWith("Paid —") || order?.paymentStatus === "Paid — demo verified"; }
 
 function publicOrder(order, includeReceipt = false) {
-  const { chatMessages, paymentEmail, deliveryCode, deliveryCodeAttempts, deliveryCodeLocked, pickupVerificationCode, pickupCodeAttempts, pickupCodeLocked, pickupCodeVerifiedAt, pickupCodeVerifiedBy, paymentReceiptEncrypted, paymentReceiptHistory, paymentReferenceHistory, paymentReceiptMimeType, paymentReceiptFileName, paymentReceiptUploadedAt, transactionReference, paymentVerification, paymentBankAccountEncrypted, merchantWhatsAppNumber, ...safeOrder } = order;
+  const { chatMessages, paymentEmail, deliveryCode, deliveryCodeAttempts, deliveryCodeLocked, pickupVerificationCode, pickupCodeAttempts, pickupCodeLocked, pickupCodeVerifiedAt, pickupCodeVerifiedBy, paymentReceiptEncrypted, paymentReceiptHistory, paymentReferenceHistory, paymentReceiptMimeType, paymentReceiptFileName, paymentReceiptUploadedAt, transactionReference, paymentVerification, paymentBankAccountEncrypted, aiPayPricingSnapshot, merchantWhatsAppNumber, ...safeOrder } = order;
   if (includeReceipt && paymentReceiptEncrypted) {
     try {
       safeOrder.paymentReceiptDataUrl = "data:" + String(order.paymentReceiptMimeType || "image/jpeg") + ";base64," + decryptVendorDocument(paymentReceiptEncrypted).toString("base64");

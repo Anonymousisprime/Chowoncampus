@@ -169,6 +169,7 @@ test("DirectPay merchant onboarding, receipts, verification and reconciliation",
     assert.equal(restaurantOrder1.takeawayFee, 200);
     assert.equal(restaurantOrder1.total, 3025);
     assert.equal(restaurantOrder1.paymentStatus, "Bank transfer — awaiting receipt");
+    assert.equal(Object.hasOwn(restaurantOrder1, "aiPayPricingSnapshot"), false, "internal pricing snapshot must not be exposed to students");
   });
 
   await t.test("receipt submission is private and references cannot be reused", async () => {

@@ -10,7 +10,8 @@ function fakePool({ beneficiary = null, allocation = { id: "ALLOC-1", order_id: 
     async query(sql, values = []) {
       calls.push({ sql: String(sql), values });
       if (String(sql).trim() === "BEGIN" || String(sql).trim() === "COMMIT" || String(sql).trim() === "ROLLBACK") return { rows: [] };
-      if (String(sql).includes("FROM coc_ai_pay_order_allocations")) return { rows: allocation ? [allocation] : [] };\n      if (String(sql).includes("FROM coc_ai_pay_beneficiaries")) return { rows: beneficiary ? [beneficiary] : [] };
+      if (String(sql).includes("FROM coc_ai_pay_order_allocations")) return { rows: allocation ? [allocation] : [] };
+      if (String(sql).includes("FROM coc_ai_pay_beneficiaries")) return { rows: beneficiary ? [beneficiary] : [] };
       if (String(sql).includes("FROM coc_ai_pay_requests") && String(sql).includes("idempotency_key =")) return { rows: existing };
       if (String(sql).includes("INSERT INTO coc_ai_pay_requests")) return { rows: [inserted || { id: values[0], status: "submitted", amount_minor: values[8] }] };
       if (String(sql).includes("INSERT INTO coc_ai_pay_audit_events")) return { rows: [] };
@@ -63,7 +64,8 @@ test("request creation rejects caller-supplied amount that differs from persiste
   );
   assert.equal(pool.calls.some(call => call.sql?.includes("INSERT INTO coc_ai_pay_requests")), false);
 });
-\ntest("request creation rejects a beneficiary that is no longer approved and active", async () => {
+
+test("request creation rejects a beneficiary that is no longer approved and active", async () => {
   const pool = fakePool({ beneficiary: { ...approved, is_active: false } });
   const repo = createAiPayRepository(pool);
   await assert.rejects(

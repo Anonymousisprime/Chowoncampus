@@ -46,6 +46,7 @@ async function api(cookie, route, options = {}) {
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "coc-restaurant-operations-"));
   fs.copyFileSync(path.join(root, "server.js"), path.join(dir, "server.js"));
+  fs.cpSync(path.join(root, "lib"), path.join(dir, "lib"), { recursive: true });
   fs.writeFileSync(path.join(dir, "vendor-verifications.json"), JSON.stringify([{
     restaurantId: "CB",
     restaurantName: "Campus Bites",

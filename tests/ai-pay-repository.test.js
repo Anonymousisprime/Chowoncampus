@@ -276,3 +276,26 @@ test("persisted readiness rejects missing signed provider evidence and reports p
   assert.equal(result.allocations[0].beneficiaryApproved, false);
   assert.equal(result.allocations[0].existingRequestId, "REQ-2");
 });
+
+
+test("request creation rejects stale merchant, currency, calculation version, and allocation status", async () => {
+  const variants = [
+    { merchant_id: "REST-OTHER" },
+    { currency: "USD" },
+    { calculation_version: "v2" },
+    { allocation_status: "held" }
+  ];
+  for (const changes of variants) {
+    const pool = fakePool({ beneficiary: approved, allocation: {
+      id: "ALLOC-1", order_id: "ORD-1", merchant_type: "restaurant",
+      merchant_id: "REST-1", currency: "NGN", merchant_payable_minor: "230000",
+      calculation_version: "v1", allocation_status: "ready", ...changes
+    }});
+    const repo = createAiPayRepository(pool);
+    await assert.rejects(
+      repo.createRequest({ evaluation, agentId: "AG-1", idempotencyKey: "order-1:alloc-1" }),
+      error => error.code === "ALLOCATION_CHANGED"
+    );
+    assert.equal(pool.calls.some(call => call.sql?.includes("INSERT INTO coc_ai_pay_requests")), false);
+  }
+});

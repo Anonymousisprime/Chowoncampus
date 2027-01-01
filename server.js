@@ -8,6 +8,7 @@ const crypto = require("crypto");
 const { createSessionRecord, readLiveSession, createRateLimiter, applySecurityHeaders, sameOriginGuard, tokenFromCookieHeader } = require("./lib/ai-pay-security");
 const { createAiPayRepository } = require("./lib/ai-pay-repository");
 const { inspectOrderForAiPay } = require("./lib/ai-pay-order-readiness");
+const { buildOrderPricingSnapshot } = require("./lib/ai-pay-order-pricing-snapshot");
 const { buildCustomerOrderReceiptHtml } = require("./lib/receipt-generator");
 
 const { Pool } = require("pg");
@@ -2534,6 +2535,21 @@ app.post("/api/orders", requireRole("student"), (req, res) => {
   // The 1% student service fee applies to the items subtotal only, not delivery or packaging.
   const paymentFee = Math.round(foodSubtotal * STUDENT_PAYMENT_FEE_RATE);
   const orderTotal = baseTotal + paymentFee;
+  // Preserve the server-priced checkout breakdown for future reconciliation.
+  // This is deliberately not an AI Pay merchant payout allocation.
+  const aiPayPricingSnapshot = buildOrderPricingSnapshot({
+    merchantType: business ? "business" : "restaurant",
+    merchantId: merchant.id,
+    items: cleanItems,
+    foodSubtotal,
+    takeawayFee,
+    subtotal,
+    deliveryFee,
+    roomDeliveryFee,
+    paymentFee,
+    total: orderTotal,
+    currency: "NGN"
+  });
   if (paymentMethod === "foodback") {
     expireFoodBackCredits(student);
     if ((Number(student.foodbackBalance) || 0) < orderTotal) {
@@ -2564,6 +2580,7 @@ app.post("/api/orders", requireRole("student"), (req, res) => {
     businessId: business ? business.id : null,
     businessName: business ? business.name : null,
     items: cleanItems,
+    aiPayPricingSnapshot,
     takeawayFee,
     foodSubtotal,
     subtotal,

@@ -70,6 +70,7 @@ function nigeriaDate() {
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "coc-directpay-"));
   fs.copyFileSync(path.join(root, "server.js"), path.join(dir, "server.js"));
+  fs.cpSync(path.join(root, "lib"), path.join(dir, "lib"), { recursive: true });
   const studentPassword = "Student-DirectPay-Password";
   const merchantPassword = "Merchant-DirectPay-Password";
   const adminPassword = "Ultimate-DirectPay-Password";

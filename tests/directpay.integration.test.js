@@ -163,10 +163,11 @@ test("DirectPay merchant onboarding, receipts, verification and reconciliation",
     restaurantOrder1 = created.data.order;
     assert.equal(restaurantOrder1.paymentBankAccount.bankName, "Test Bank");
     assert.equal(Object.hasOwn(restaurantOrder1, "merchantWhatsAppNumber"), false);
-    assert.equal(restaurantOrder1.deliveryFee, 300);
-    assert.equal(restaurantOrder1.paymentFee, 25);
+    assert.equal(restaurantOrder1.deliveryFee, 399);
+    assert.equal(restaurantOrder1.paymentFee, 50);
+    assert.equal(restaurantOrder1.roomDeliveryFee, 0);
     assert.equal(restaurantOrder1.takeawayFee, 200);
-    assert.equal(restaurantOrder1.total, 3025);
+    assert.equal(restaurantOrder1.total, 3149);
     assert.equal(restaurantOrder1.paymentStatus, "Bank transfer — awaiting receipt");
   });
 
@@ -235,9 +236,10 @@ test("DirectPay merchant onboarding, receipts, verification and reconciliation",
     assert.equal(created.response.status, 201, JSON.stringify(created.data));
     businessOrder = created.data.order;
     assert.equal(businessOrder.paymentBankAccount.bankName, "Shop Bank");
-    assert.equal(businessOrder.deliveryFee, 300);
-    assert.equal(businessOrder.paymentFee, 10);
-    assert.equal(businessOrder.total, 1310);
+    assert.equal(businessOrder.deliveryFee, 399);
+    assert.equal(businessOrder.paymentFee, 20);
+    assert.equal(businessOrder.roomDeliveryFee, 0);
+    assert.equal(businessOrder.total, 1419);
 
     const receipt = await submitReceipt(businessOrder.id, "SHOP-REF-0001");
     assert.equal(receipt.response.status, 200);

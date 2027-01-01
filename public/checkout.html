@@ -98,11 +98,10 @@
 
         <div class="cart-summary">
           <div><span>Subtotal</span><strong id="subtotal">₦0</strong></div>
-          <div><span>Delivery fee</span><strong id="deliveryFee">₦300</strong></div>
-          <div><span>Room delivery surcharge</span><strong id="roomDeliveryFee">₦0</strong></div>
-          <div><span>Payment fee (1%)</span><strong id="paymentFee">₦0</strong></div>
+          <div><span>Delivery fee</span><strong id="deliveryFee">₦399</strong></div>
+          <div><span>Student service fee (2%)</span><strong id="paymentFee">₦0</strong></div>
           <p id="deliveryEstimate" class="small-note" aria-live="polite">Add food and set a delivery pin to estimate your delivery fee.</p>
-          <div class="grand-total"><span>Total</span><strong id="grandTotal">₦300</strong></div>
+          <div class="grand-total"><span>Total</span><strong id="grandTotal">₦399</strong></div>
         </div>
 
         <details id="deliveryDetailsDisclosure" class="delivery-details-disclosure">
@@ -115,12 +114,12 @@
             <option value="bank_transfer">Direct bank transfer to restaurant</option>
             <option value="foodback">Pay with FoodBack credits</option>
           </select>
-          <p class="small-note">For bank transfers, upload your receipt and submit your receipt for verification after transferring. The restaurant must confirm actual bank credit before preparing your order. The 1% student service fee is calculated on your items subtotal. Delivery is ₦300, with an additional ₦100 for direct room delivery.</p>
+          <p class="small-note">For bank transfers, upload your receipt and submit your receipt for verification after transferring. The restaurant must confirm actual bank credit before preparing your order. A 2% student service fee applies to your items subtotal. Delivery is ₦399 base plus ₦100 for each kilometre travelled. Room delivery has no extra surcharge.</p>
           <p class="small-note">FoodBack can cover the full order total only. FoodBack orders go to the ultimate admin for review; the restaurant is notified after approval. <a href="/foodback.html">Check your FoodBack balance</a>.</p>
           <label for="deliveryType">Delivery location</label>
           <select id="deliveryType" name="deliveryType" required onchange="updateDeliveryModeFields(); updateDeliveryQuoteDisplay();">
             <option value="gate">Gate / collection point</option>
-            <option value="room">Direct room delivery (+₦100)</option>
+            <option value="room">Direct room delivery (no extra charge)</option>
           </select>
           <div id="roomStudentGender" hidden>
             <label for="studentGender">Your gender <span class="muted">(required for room delivery)</span></label>

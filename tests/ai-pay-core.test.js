@@ -12,7 +12,7 @@ const {
 const fixture = () => ({
   agentId: "AG-1",
   order: { id: "ORD-1", assignedAgentId: "AG-1", status: "Ready for pickup", collectionConfirmed: true, collectionConfirmedAt: "2026-12-30T10:00:00.000Z" },
-  allocation: { id: "ALLOC-1", orderId: "ORD-1", merchantType: "restaurant", merchantId: "REST-1", payableAmountMinor: 275000, currency: "NGN" },
+  allocation: { id: "ALLOC-1", orderId: "ORD-1", merchantType: "restaurant", merchantId: "REST-1", payableAmountMinor: 275000, currency: "NGN", calculationVersion: "v1" },
   beneficiary: { id: "BEN-1", merchantType: "restaurant", merchantId: "REST-1", status: "approved", active: true, version: 2, accountFingerprint: "fp-approved" },
   submittedAccountFingerprint: "fp-approved",
   existingRequests: []

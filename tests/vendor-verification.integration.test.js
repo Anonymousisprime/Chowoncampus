@@ -46,6 +46,7 @@ async function api(cookie, route, options = {}) {
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "coc-vendor-verification-"));
   fs.copyFileSync(path.join(root, "server.js"), path.join(dir, "server.js"));
+  fs.cpSync(path.join(root, "lib"), path.join(dir, "lib"), { recursive: true });
   const order = {
     id: "VENDOR-TEST-ORDER",
     restaurantId: "CB",

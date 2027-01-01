@@ -157,7 +157,7 @@ test("beneficiary approval deactivates old version and activates pending version
   assert.ok(calls.some(call => call.sql.includes("is_active = FALSE") && call.sql.includes("WHERE merchant_type")));
   assert.ok(calls.some(call => call.sql.includes("pg_advisory_xact_lock")));
   assert.ok(calls.some(call => call.sql.trim() === "COMMIT"));
-  assert.ok(calls.some(call => call.sql.includes("ai_pay_beneficiary_approved_and_activated")));
+  assert.ok(calls.some(call => call.sql.includes("INSERT INTO coc_ai_pay_audit_events") && call.values?.[4] === "ai_pay_beneficiary_approved_and_activated"));
 });
 
 test("beneficiary rejection only updates a pending inactive version", async () => {

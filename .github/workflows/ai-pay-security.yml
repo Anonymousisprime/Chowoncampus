@@ -24,7 +24,7 @@ jobs:
           node-version: 20
           cache: npm
       - name: Install dependencies
-        run: npm ci
+        run: npm install --ignore-scripts --no-audit --no-fund
       - name: Check server syntax
         run: node --check server.js
       - name: Check security module syntax

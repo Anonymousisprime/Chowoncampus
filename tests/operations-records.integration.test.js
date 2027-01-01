@@ -38,6 +38,7 @@ async function api(cookie, route, options = {}) {
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "coc-operations-records-"));
   fs.copyFileSync(path.join(root, "server.js"), path.join(dir, "server.js"));
+  fs.cpSync(path.join(root, "lib"), path.join(dir, "lib"), { recursive: true });
   fs.writeFileSync(path.join(dir, "operations-cases.json"), "[]");
   fs.writeFileSync(path.join(dir, "operations-events.json"), "[]");
   const port = await freePort();

@@ -4,13 +4,13 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createAiPayRepository } = require("../lib/ai-pay-repository");
 
-function fakePool({ beneficiary = null, existing = [], inserted = null } = {}) {
+function fakePool({ beneficiary = null, allocation = { id: "ALLOC-1", order_id: "ORD-1", merchant_type: "restaurant", merchant_id: "REST-1", currency: "NGN", merchant_payable_minor: "230000", calculation_version: "v1", allocation_status: "ready" }, existing = [], inserted = null } = {}) {
   const calls = [];
   const client = {
     async query(sql, values = []) {
       calls.push({ sql: String(sql), values });
       if (String(sql).trim() === "BEGIN" || String(sql).trim() === "COMMIT" || String(sql).trim() === "ROLLBACK") return { rows: [] };
-      if (String(sql).includes("FROM coc_ai_pay_beneficiaries")) return { rows: beneficiary ? [beneficiary] : [] };
+      if (String(sql).includes("FROM coc_ai_pay_order_allocations")) return { rows: allocation ? [allocation] : [] };\n      if (String(sql).includes("FROM coc_ai_pay_beneficiaries")) return { rows: beneficiary ? [beneficiary] : [] };
       if (String(sql).includes("FROM coc_ai_pay_requests") && String(sql).includes("idempotency_key =")) return { rows: existing };
       if (String(sql).includes("INSERT INTO coc_ai_pay_requests")) return { rows: [inserted || { id: values[0], status: "submitted", amount_minor: values[8] }] };
       if (String(sql).includes("INSERT INTO coc_ai_pay_audit_events")) return { rows: [] };
@@ -31,7 +31,7 @@ function fakePool({ beneficiary = null, existing = [], inserted = null } = {}) {
 const evaluation = {
   eligible: true, orderId: "ORD-1", allocationId: "ALLOC-1", merchantType: "restaurant",
   merchantId: "REST-1", beneficiaryId: "BEN-1", beneficiaryVersion: 3,
-  amountMinor: 230000, currency: "NGN"
+  amountMinor: 230000, currency: "NGN", calculationVersion: "v1"
 };
 const approved = {
   id: "BEN-1", merchant_type: "restaurant", merchant_id: "REST-1",
@@ -53,7 +53,17 @@ test("request creation uses transaction, locks approved beneficiary, and writes 
   assert.ok(pool.calls.some(call => call.sql?.trim() === "COMMIT"));
 });
 
-test("request creation rejects a beneficiary that is no longer approved and active", async () => {
+
+test("request creation rejects caller-supplied amount that differs from persisted allocation", async () => {
+  const pool = fakePool({ beneficiary: approved });
+  const repo = createAiPayRepository(pool);
+  await assert.rejects(
+    repo.createRequest({ evaluation: { ...evaluation, amountMinor: 1 }, agentId: "AG-1", idempotencyKey: "order-1:alloc-1" }),
+    error => error.code === "ALLOCATION_CHANGED"
+  );
+  assert.equal(pool.calls.some(call => call.sql?.includes("INSERT INTO coc_ai_pay_requests")), false);
+});
+\ntest("request creation rejects a beneficiary that is no longer approved and active", async () => {
   const pool = fakePool({ beneficiary: { ...approved, is_active: false } });
   const repo = createAiPayRepository(pool);
   await assert.rejects(

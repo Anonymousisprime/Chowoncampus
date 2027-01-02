@@ -191,3 +191,18 @@ Apply the new review migration only after the existing AI Pay foundation, alloca
 - Latest GitHub Actions run for commit `123669858eb72c40c12d02ff0c67f56f3cc055f4` completed successfully: **144 tests passed, 0 failed**.
 
 This snapshot is a groundwork for later reconciliation only. It does not resolve the approved fee-ownership/settlement policy, establish platform collection of customer funds, create per-merchant allocations, or enable payout requests. The PR remains unmerged and no production deployment or database migration has been performed.
+
+
+## Concurrent request target and beneficiary ownership
+
+The target workload to validate is 100 simultaneous AI Pay request submissions. This is a capacity target, not a verified production limit. The current repository uses PostgreSQL transactions, row/advisory locks, uniqueness constraints and idempotency checks to prevent duplicate allocation requests and concurrent beneficiary-version races. The application database pool is currently configured with a maximum of 5 connections; excess work waits in the pool queue. This does not prove acceptable latency or throughput at 100 concurrent requests.
+
+Before describing the system as capable of handling 100 simultaneous payments, run a staging load test against the actual PostgreSQL schema and application deployment. Test 100 concurrent distinct allocations and 100 concurrent retries of the same allocation/idempotency key; measure p95/p99 latency, pool wait time, transaction retries, database errors, duplicate requests and audit completeness. Repeat under normal application traffic. Add bounded retry/backoff for PostgreSQL serialization failures and monitor queue saturation before increasing pool size. Do not run a live-money load test.
+
+### Payout account ownership
+
+Only the authenticated Ultimate Admin may add a payout beneficiary. The repository now requires the explicit `createdByRole: "ultimate_admin"` assertion and rejects other roles before opening a database transaction. The HTTP boundary must also use the existing Ultimate Admin authorization guard; the repository check is defense in depth, not a replacement for authentication.
+
+Merchant accounts, agents and ordinary admins must not submit or edit AI Pay beneficiary account numbers. New account details remain pending until reviewed and approved by the Ultimate Admin. Existing active approved beneficiary versions must remain active if a replacement is pending or rejected. Account data must be encrypted at rest and must never be returned in list/read APIs.
+
+The current branch has no HTTP endpoint that accepts new AI Pay bank account details and no provider transfer path. Do not treat this repository-level role guard as a completed account-entry screen or a live payment capability. Any future real banking onboarding and account authorization must be completed by an authorized adult business representative.

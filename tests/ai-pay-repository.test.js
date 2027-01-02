@@ -119,6 +119,21 @@ test("agent request listing is scoped by agent id in parameterized SQL", async (
 });
 
 
+test("beneficiary creation rejects every actor except Ultimate Admin before opening a transaction", async () => {
+  let connected = false;
+  const pool = { async connect() { connected = true; throw new Error("must not connect"); } };
+  const repo = createAiPayRepository(pool);
+  await assert.rejects(
+    repo.createPendingBeneficiary({
+      merchantType: "restaurant", merchantId: "REST-1", bankCode: "000",
+      bankName: "Example Bank", encryptedAccountPayload: "encrypted",
+      accountFingerprint: "fingerprint", createdBy: "merchant-1", createdByRole: "restaurant"
+    }),
+    error => error.code === "ULTIMATE_ADMIN_REQUIRED"
+  );
+  assert.equal(connected, false);
+});
+
 test("pending beneficiary creation stores encrypted payload and does not activate it", async () => {
   const calls = [];
   const client = {
@@ -137,7 +152,7 @@ test("pending beneficiary creation stores encrypted payload and does not activat
   const result = await repo.createPendingBeneficiary({
     merchantType: "restaurant", merchantId: "REST-1", bankCode: "000",
     bankName: "Example Bank", encryptedAccountPayload: "enc:v1:ciphertext",
-    accountFingerprint: "hmac:fingerprint", createdBy: "admin"
+    accountFingerprint: "hmac:fingerprint", createdBy: "ultimate-admin", createdByRole: "ultimate_admin"
   });
   assert.equal(result.version, 5);
   assert.equal(result.is_active, false);

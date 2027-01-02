@@ -60,6 +60,7 @@ test("100 distinct concurrent allocation requests each acquire an allocation loc
   const calls = [];
   const pool = {
     async connect() {
+      let merchantId = null;
       return {
         async query(sql, values = []) {
           const query = String(sql);
@@ -67,16 +68,16 @@ test("100 distinct concurrent allocation requests each acquire an allocation loc
           if (query.includes("FROM coc_ai_pay_order_allocations")) {
             const allocationId = String(values[0]);
             const n = Number(allocationId.replace("ALLOC-", ""));
+            merchantId = "REST-" + n;
             return { rows: [{
               id: allocationId, order_id: "ORD-" + n, merchant_type: "restaurant",
-              merchant_id: "REST-" + n, currency: "NGN", merchant_payable_minor: "230000",
+              merchant_id: merchantId, currency: "NGN", merchant_payable_minor: "230000",
               calculation_version: "v1", allocation_status: "ready"
             }] };
           }
           if (query.includes("FROM coc_ai_pay_beneficiaries")) {
-            const n = Number(values[0] === "BEN-1" ? 1 : 1);
             return { rows: [{
-              id: "BEN-1", merchant_type: "restaurant", merchant_id: "REST-1",
+              id: "BEN-1", merchant_type: "restaurant", merchant_id: merchantId,
               version: 3, verification_status: "approved", is_active: true
             }] };
           }
@@ -93,29 +94,10 @@ test("100 distinct concurrent allocation requests each acquire an allocation loc
   const repo = createAiPayRepository(pool);
   const requests = Array.from({ length: 100 }, (_, index) => {
     const n = index + 1;
-    const currentEvaluation = {
-      ...evaluation,
-      orderId: "ORD-" + n,
-      allocationId: "ALLOC-" + n,
-      merchantId: "REST-" + n
-    };
-    const currentBeneficiary = { ...approved, merchant_id: "REST-" + n };
-    // Each fake transaction returns the beneficiary corresponding to its own merchant.
-    const originalConnect = pool.connect;
-    pool.connect = async () => {
-      const client = await originalConnect();
-      const originalQuery = client.query;
-      client.query = async (sql, values = []) => {
-        if (String(sql).includes("FROM coc_ai_pay_beneficiaries")) {
-          calls.push({ query: String(sql), values });
-          return { rows: [{ ...currentBeneficiary }] };
-        }
-        return originalQuery(sql, values);
-      };
-      return client;
-    };
     return repo.createRequest({
-      evaluation: currentEvaluation,
+      evaluation: {
+        ...evaluation, orderId: "ORD-" + n, allocationId: "ALLOC-" + n, merchantId: "REST-" + n
+      },
       agentId: "AG-" + n,
       idempotencyKey: "concurrent-order-" + n + ":alloc-" + n
     });

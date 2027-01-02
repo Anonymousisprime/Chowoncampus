@@ -29,6 +29,16 @@ test("rejects untrusted or malformed item values", () => {
   assert.throws(() => buildOrderPricingSnapshot({ ...input, merchantType: "unknown" }));
 });
 
+test("rejects unsafe integer overflow in line totals and aggregate totals", () => {
+  assert.throws(() => buildOrderPricingSnapshot({ ...input, items: [{ id: "huge", name: "Huge", price: 90071992547409, qty: 2 }] }), error => error.code === "INVALID_LINE_ITEM");
+  assert.throws(() => buildOrderPricingSnapshot({ ...input, total: 90071992547409, deliveryFee: 90071992547409 }), error => error.code === "PRICING_RECONCILIATION_FAILED");
+});
+
+test("rejects blank item identifiers and names", () => {
+  assert.throws(() => buildOrderPricingSnapshot({ ...input, items: [{ id: " ", name: "Rice", price: 10, qty: 1 }] }), error => error.code === "INVALID_LINE_ITEM");
+  assert.throws(() => buildOrderPricingSnapshot({ ...input, items: [{ id: "rice", name: " ", price: 10, qty: 1 }] }), error => error.code === "INVALID_LINE_ITEM");
+});
+
 test("does not silently round invalid currency or negative components", () => {
   assert.throws(() => buildOrderPricingSnapshot({ ...input, currency: "N" }), error => error.code === "INVALID_CURRENCY");
   assert.throws(() => buildOrderPricingSnapshot({ ...input, deliveryFee: -1 }));

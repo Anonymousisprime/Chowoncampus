@@ -50,10 +50,82 @@ test("request creation uses transaction, locks approved beneficiary, and writes 
   assert.equal(result.created, true);
   assert.ok(pool.calls.some(call => call.sql?.trim() === "BEGIN"));
   assert.ok(pool.calls.some(call => call.sql?.includes("FOR SHARE")));
+  assert.ok(pool.calls.some(call => call.sql?.includes("pg_advisory_xact_lock") && call.sql.includes("ai-pay-allocation")));
   assert.ok(pool.calls.some(call => call.sql?.includes("INSERT INTO coc_ai_pay_audit_events")));
   assert.ok(pool.calls.some(call => call.sql?.trim() === "COMMIT"));
 });
 
+
+test("100 distinct concurrent allocation requests each acquire an allocation lock and persist once", async () => {
+  const calls = [];
+  const pool = {
+    async connect() {
+      return {
+        async query(sql, values = []) {
+          const query = String(sql);
+          calls.push({ query, values });
+          if (query.includes("FROM coc_ai_pay_order_allocations")) {
+            const allocationId = String(values[0]);
+            const n = Number(allocationId.replace("ALLOC-", ""));
+            return { rows: [{
+              id: allocationId, order_id: "ORD-" + n, merchant_type: "restaurant",
+              merchant_id: "REST-" + n, currency: "NGN", merchant_payable_minor: "230000",
+              calculation_version: "v1", allocation_status: "ready"
+            }] };
+          }
+          if (query.includes("FROM coc_ai_pay_beneficiaries")) {
+            const n = Number(values[0] === "BEN-1" ? 1 : 1);
+            return { rows: [{
+              id: "BEN-1", merchant_type: "restaurant", merchant_id: "REST-1",
+              version: 3, verification_status: "approved", is_active: true
+            }] };
+          }
+          if (query.includes("FROM coc_ai_pay_requests") && query.includes("idempotency_key =")) return { rows: [] };
+          if (query.includes("INSERT INTO coc_ai_pay_requests")) return { rows: [{
+            id: values[0], order_id: values[1], allocation_id: values[2], status: "submitted"
+          }] };
+          return { rows: [] };
+        },
+        release() {}
+      };
+    }
+  };
+  const repo = createAiPayRepository(pool);
+  const requests = Array.from({ length: 100 }, (_, index) => {
+    const n = index + 1;
+    const currentEvaluation = {
+      ...evaluation,
+      orderId: "ORD-" + n,
+      allocationId: "ALLOC-" + n,
+      merchantId: "REST-" + n
+    };
+    const currentBeneficiary = { ...approved, merchant_id: "REST-" + n };
+    // Each fake transaction returns the beneficiary corresponding to its own merchant.
+    const originalConnect = pool.connect;
+    pool.connect = async () => {
+      const client = await originalConnect();
+      const originalQuery = client.query;
+      client.query = async (sql, values = []) => {
+        if (String(sql).includes("FROM coc_ai_pay_beneficiaries")) {
+          calls.push({ query: String(sql), values });
+          return { rows: [{ ...currentBeneficiary }] };
+        }
+        return originalQuery(sql, values);
+      };
+      return client;
+    };
+    return repo.createRequest({
+      evaluation: currentEvaluation,
+      agentId: "AG-" + n,
+      idempotencyKey: "concurrent-order-" + n + ":alloc-" + n
+    });
+  });
+  const results = await Promise.all(requests);
+  assert.equal(results.length, 100);
+  assert.equal(results.filter(result => result.created).length, 100);
+  assert.equal(calls.filter(call => call.query.includes("INSERT INTO coc_ai_pay_requests")).length, 100);
+  assert.equal(calls.filter(call => call.query.includes("pg_advisory_xact_lock") && call.query.includes("ai-pay-allocation")).length, 100);
+});
 
 test("request creation rejects caller-supplied amount that differs from persisted allocation", async () => {
   const pool = fakePool({ beneficiary: approved });

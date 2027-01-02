@@ -30,7 +30,7 @@ test("rejects untrusted or malformed item values", () => {
 });
 
 test("rejects unsafe integer overflow in line totals and aggregate totals", () => {
-  assert.throws(() => buildOrderPricingSnapshot({ ...input, items: [{ id: "huge", name: "Huge", price: 90071992547409, qty: 2 }] }), error => error.code === "INVALID_LINE_ITEM");
+  assert.throws(() => buildOrderPricingSnapshot({ ...input, items: [{ id: "huge", name: "Huge", price: 50000000000000, qty: 2 }] }), error => error.code === "INVALID_LINE_ITEM");
   assert.throws(() => buildOrderPricingSnapshot({ ...input, total: 90071992547409, deliveryFee: 90071992547409 }), error => error.code === "PRICING_RECONCILIATION_FAILED");
 });
 

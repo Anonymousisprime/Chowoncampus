@@ -1,79 +1,63 @@
-# AI Pay — Bank-side transfer confirmation
+# AI Pay — Incoming student payment verification
 
-## Decision
+## Intended payment flow
 
-AI Pay must confirm a merchant payout using trusted bank/payment-provider evidence. The AI model must not log in to a bank website, receive banking passwords, PINs, OTPs, session cookies, or hold a bank user's credentials.
+The primary AI Pay bank-verification job is to verify money sent by a student into the restaurant's approved bank account. This is not a restaurant payout initiated by ChowOnCampus.
 
-The connection is a server-to-server integration with an approved bank or payment provider using its documented API, signed webhooks, and transaction-status enquiry. The selected institution and API are not yet configured.
+1. Student places an order and receives the restaurant's approved bank details and a unique, time-limited payment reference.
+2. Student transfers the exact checkout amount to that restaurant account.
+3. An authorized bank/payment-provider integration supplies trusted incoming-credit events or transaction-status results to the ChowOnCampus backend.
+4. The backend matches the credit to the payment intent using the destination account identity, exact amount, currency, unique reference, transaction ID and timestamp.
+5. Only a final credited/posted status from authenticated bank/provider evidence changes the order to Payment Verified.
+6. The restaurant dashboard receives the verified payment state and can move the order into preparation.
 
-## What verified paid means
+## What the AI Pay verifier must not trust
 
-A transfer is not paid because an agent says it was sent, a receipt or screenshot was uploaded, the transfer API returned HTTP success or accepted the request, a transaction is merely pending, or AI text says the payment looks successful.
+- Student or agent screenshots and uploaded receipts.
+- A student saying the transfer was made.
+- A bank app screen that has not been independently verified.
+- An API response that only says a transfer was submitted or pending.
+- AI interpretation or confidence scores without authenticated bank/provider evidence.
 
-A transfer may become paid only after trusted bank/provider evidence confirms the exact transaction as successful/posted and all required fields match the stored transfer intent.
+## Bank connection
 
-## Required evidence
+The backend needs an approved bank or payment-provider integration that can provide incoming credits for each restaurant account, or a reliable transaction enquiry/feed for those accounts. The exact bank/provider is not selected or configured yet. Some banks may not expose the required incoming transaction API; this must be confirmed before choosing the integration design.
 
-The provider adapter must normalize bank/provider evidence into a strict internal record containing:
-- unique provider event or enquiry ID;
-- provider transaction/transfer ID;
-- ChowOnCampus transfer reference;
-- final provider status (successful/posted, pending, failed, reversed);
-- amount in integer minor units;
-- currency;
-- destination beneficiary identity (provider beneficiary token or stable account fingerprint, never a raw account number in logs);
-- event/posted timestamp;
-- source and verification method.
+AI must not log into a bank website or receive bank passwords, PINs, OTPs, session cookies or personal banking credentials. Use server-to-server APIs, documented authentication, signed webhooks where available, and transaction-status enquiry. Credentials belong in server-side secret storage managed by an authorized business representative.
 
-The backend must compare the evidence with the immutable transfer intent: exact amount and currency; exact provider reference and transfer ID; exact approved merchant beneficiary version/fingerprint; correct order and merchant allocation; event freshness and replay/duplicate status; and no prior successful settlement or conflicting terminal event.
+## Matching rules
 
-Any missing, stale, duplicated, unsigned, ambiguous, or mismatched evidence is held for reconciliation. It must never be treated as success.
+Each payment intent must be created server-side and contain an immutable order ID, unique payment reference, exact expected amount in integer minor units, currency, approved restaurant beneficiary version/fingerprint, creation time and expiry time.
 
-## Verification flow
+Incoming evidence must contain a unique bank/provider event ID, bank transaction ID, payment reference, destination account fingerprint/token, amount, currency, final status and bank/provider timestamp.
 
-1. Ultimate Admin adds or replaces a merchant beneficiary through the approved, versioned beneficiary workflow.
-2. The provider account-resolution API, where supported, returns the account name. An authorized business reviewer checks the merchant identity and approves the beneficiary. Account-number entry alone is not proof of ownership.
-3. AI Pay creates a server-derived transfer intent from the verified order allocation. Agents cannot choose the amount or destination.
-4. A provider adapter submits the transfer using a unique idempotency key and the approved beneficiary.
-5. The transfer remains processing or pending_provider_confirmation until a signed webhook arrives or a trusted server-side status enquiry confirms the result.
-6. The adapter verifies the webhook signature against the raw request bytes before parsing. The backend deduplicates provider events and validates the complete evidence record.
-7. A reconciliation operation records the confirmed bank/provider result and updates the transfer state exactly once.
-8. A timeout is treated as unknown, not failed. Query the original provider reference before any retry. Never issue a second transfer just because the first response was lost.
-9. The payout receipt is generated only after confirmed success and includes the provider transaction reference and confirmed timestamp.
+The backend confirms payment only when all fields match and the provider status is final `credited`, `posted` or documented equivalent. Pending, failed, reversed, stale, duplicate, unsigned or mismatched events never confirm payment. If the bank feed does not include a reliable reference, the system must use a provider-supported reconciliation method; it must not guess based on amount and time alone.
+
+Every provider event must be deduplicated durably in the database. Replayed events must not confirm a second order. The payment intent must be single-use. Refunds, reversals and later debit notifications must be tracked as separate events and must not silently erase history.
 
 ## AI's role
 
-AI may explain the current payment state, flag unusual amounts or repeated requests, and summarize provider evidence and reconciliation exceptions for authorized reviewers.
+AI may explain payment states, flag anomalies and summarize reconciliation exceptions. It cannot decide that money arrived, override a mismatch, invent a reference or change the approved restaurant account. The deterministic backend is authoritative.
 
-AI must not receive or use bank login credentials, independently decide that a transfer is paid, invent or edit beneficiary details, override a failed match or provider restriction, or call a transfer endpoint outside the deterministic backend payment workflow.
+## Statuses
 
-The deterministic backend and provider evidence are authoritative. AI is an assistant, not the bank verifier or payment approver.
+- `awaiting_student_payment`: payment intent created; no matching credit yet.
+- `bank_credit_pending`: bank/provider reports a pending credit.
+- `payment_verified`: authenticated evidence confirms the exact credit.
+- `payment_failed`: bank/provider reports final failure.
+- `payment_reversed`: bank/provider reports reversal or debit reversal.
+- `needs_reconciliation`: evidence is missing, ambiguous, duplicated or mismatched.
 
-## Operational statuses
+Do not let a restaurant prepare an order based only on a pending status or receipt upload.
 
-- submitted: request received;
-- validating: order, agent, allocation and beneficiary checks;
-- approved: deterministic checks passed;
-- processing: provider accepted the transfer instruction;
-- pending_provider_confirmation: outcome is not yet final;
-- paid: trusted provider/bank evidence confirms successful posting;
-- failed: provider confirms final failure;
-- reversed: provider confirms reversal;
-- needs_reconciliation: provider evidence is missing or conflicting;
-- rejected: internal eligibility check failed.
+## Capacity and test requirements
 
-Never show paid to the agent, merchant, or student until the backend has committed verified final evidence.
+The minimum engineering target is at least 100 concurrent incoming payment checks/events. The current 100-way pure-function test exercises matching logic only. It is not a PostgreSQL concurrency/load test and does not measure bank/provider throughput.
 
-## Capacity and reliability target
-
-The minimum engineering target is at least 100 concurrent payment requests, with a separate 100-request PostgreSQL integration/load test before any live pilot. The current 100-way mocked repository test is only a regression test; it does not establish database throughput or provider capacity.
-
-The staging test must cover 100 concurrent distinct allocations, duplicate submissions for the same allocation, delayed and duplicated webhooks, provider timeouts and status enquiry, out-of-order events and reversals, beneficiary mismatch and amount mismatch, partial success for multi-merchant orders, safe recovery after worker restart, and queue depth, latency, database pool saturation and retry behavior.
-
-Provider rate limits and settlement throughput must be measured separately from application concurrency.
+Before any live use, run a real PostgreSQL staging test covering 100 simultaneous distinct credits, duplicate/replayed event IDs, two orders with the same amount, wrong restaurant account, wrong amount, wrong currency, expired references, delayed and out-of-order events, reversals, worker restarts and provider timeouts. Verify durable exactly-once state transitions and monitor database pool saturation, queue depth and latency.
 
 ## Release blockers
 
-Live bank verification and payouts remain disabled until a legally authorized business representative selects and onboards an institution/provider; the institution confirms the supported account verification, transfer and status-enquiry APIs; provider credentials are stored in server-side secret storage; signature verification, event deduplication and reconciliation are implemented and tested; a real PostgreSQL staging test passes; and KYC/KYB, funds flow, settlement, refunds, reversals and operational responsibilities are reviewed and approved.
+Live bank verification remains disabled until an authorized business representative selects and onboards a bank/provider; confirms that it can expose incoming credits for the restaurant accounts; obtains approved API access; implements signature/authentication checks, durable event deduplication and reconciliation; and passes staging tests plus required legal, security and operational reviews.
 
-No provider is selected by this document. Do not add a bank integration by guessing undocumented endpoints or asking the user to paste credentials into chat.
+Do not confuse this incoming-credit feature with the separate, optional idea of ChowOnCampus initiating payouts to restaurants. That outbound payout flow is not required to verify a student's direct transfer into a restaurant account.

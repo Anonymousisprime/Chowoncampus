@@ -33,5 +33,6 @@ jobs:
         run: node --check lib/ai-pay-order-pricing-snapshot.js && node --check lib/ai-pay-allocation.js && node --check lib/ai-pay-core.js && node --check lib/ai-pay-approval-policy.js && node --check lib/ai-pay-repository.js && node --check lib/ai-pay-order-readiness.js && node --check lib/ai-pay-provider-contract.js && node --check lib/receipt-generator.js
       - name: Check browser application and agent dashboard syntax
         run: node --check public/app.js && node scripts/check-inline-html-scripts.js public/agent-dashboard.html
+      # Includes a 100-way concurrent AI Pay repository regression test; this is not a PostgreSQL load test.
       - name: Run automated tests
         run: npm test
